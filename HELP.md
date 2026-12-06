@@ -102,9 +102,10 @@ Inside the Export / Send page, choose how files are split:
 
 ---
 
-### Step 4 — `Control` (Raspberry Pi CNC & Dual Live Cameras)
+### Step 4 — `Control` (Raspberry Pi CNC, Touch Probe & Dual Live Cameras)
 
-- Use **Virtual Demo** mode right away to test the DRO, jog pad (`0.1 / 1 / 10 / 50 mm`), **Probe Z (19 mm)** & **Probe XYZ** macros, **Load Sliced Job**, spindle/feed overrides, MDI console, and simulated dual cameras.
+- Use **Virtual Demo** mode right away to test the DRO, jog pad (`0.1 / 1 / 10 / 50 mm`), **Touch Probe** macros, **Sent Job Queue**, spindle/feed overrides, MDI console, and simulated dual cameras.
+- **Touch Probe Settings:** Click **Settings** on the **Touch Probe** box to configure your exact probe plate **Z Thickness** (e.g. `19 mm` / `9 mm`), **Corner X & Y Wall Offsets**, **Probing Bit / Dowel Diameter**, **Double-Tap Precision**, and **which corner to probe** (**Front-Left**, **Front-Right**, **Rear-Left**, **Rear-Right**) with an interactive visual corner diagram and live `G38.2` / `G10 L20` macro preview.
 - When connecting a Raspberry Pi to your WorkBee, click **Pi & Cameras Setup** and enter:
   - **Controller API URL:** e.g. `http://workbee-pi.local:8080`
   - **CAM 1 (Bed Overview):** e.g. `http://workbee-pi.local:8081/?action=stream`

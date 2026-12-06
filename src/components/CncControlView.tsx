@@ -22,14 +22,21 @@ import {
   RotateCcw,
   Send,
   Settings,
+  Sliders,
   Square,
   Terminal,
   Wifi,
   WifiOff,
   Wrench,
 } from 'lucide-react';
-import { useCncStore } from '../store/useCncStore';
+import { getEffectiveStockDims, useCncStore } from '../store/useCncStore';
 import type { MachineQueuedFile } from '../cam/piBridgeClient';
+import {
+  buildProbeXYZMacro,
+  buildProbeZMacro,
+  PROBE_CORNER_META,
+} from '../cam/probeMacro';
+import { ProbeSettingsModal } from './ProbeSettingsModal';
 
 type MachineRunState = 'IDLE' | 'RUNNING' | 'HOLD' | 'HOMING' | 'ESTOP';
 type CameraLayout = 'split' | 'overview' | 'toolhead' | 'pip';
@@ -54,12 +61,14 @@ export function CncControlView() {
   const machines = useCncStore((s) => s.machines);
   const activeMachineId = useCncStore((s) => s.activeMachineId);
   const part = useCncStore((s) => s.part);
+  const placement = useCncStore((s) => s.placement);
   const sliceResult = useCncStore((s) => s.sliceResult);
   const stock = useCncStore((s) => s.stock);
 
-  // Shared Raspberry Pi config, live online status & multi-file job queue
+  // Shared Raspberry Pi config, live online status, probe config & multi-file job queue
   const piCfg = useCncStore((s) => s.piConfig);
   const piStatus = useCncStore((s) => s.piStatus);
+  const probeConfig = useCncStore((s) => s.probeConfig);
   const updatePiConfig = useCncStore((s) => s.updatePiConfig);
   const checkPiConnection = useCncStore((s) => s.checkPiConnection);
   const sentMachineQueue = useCncStore((s) => s.sentMachineQueue);
@@ -71,6 +80,7 @@ export function CncControlView() {
   const piConnected = piStatus.state === 'online';
 
   const [showPiSettings, setShowPiSettings] = useState(false);
+  const [showProbeSettings, setShowProbeSettings] = useState(false);
   const [camLayout, setCamLayout] = useState<CameraLayout>('split');
 
   // Machine DRO & Live State
@@ -242,38 +252,95 @@ export function CncControlView() {
     }
   };
 
-  const handleProbeZ = () => {
+  const handleProbeZ = async () => {
     if (runState === 'ESTOP' || runState === 'RUNNING') return;
+    const macro = buildProbeZMacro(probeConfig, machine.dialect);
+    const execLines = macro.filter((l) => !l.startsWith('('));
+
     pushLog(
       'info',
-      `Probing Z with ${machine.probeThickness}mm probe block (G38.2 Z-25 F80)…`
+      `Probing Z — Block Z=${probeConfig.zThickness}mm${
+        probeConfig.doubleTap ? ' (double-tap)' : ''
+      }…`
     );
+
+    if (piCfg.mode === 'pi-live' && piConnected) {
+      setRunState('HOMING');
+      for (const line of execLines) {
+        await sendGcode(line);
+      }
+      setRunState('IDLE');
+      return;
+    }
+
     setRunState('HOMING');
+    pushLog('tx', execLines.join(' ; '));
+    const stockDims = getEffectiveStockDims(stock, part, placement);
     setTimeout(() => {
-      const stockTopZ = stock.thickness;
+      const stockTopZ = stockDims.thickness;
       setWcsOffset((prev) => [prev[0], prev[1], stockTopZ]);
-      setMcs((prev) => [prev[0], prev[1], stockTopZ + machine.safeZ]);
+      setMcs((prev) => [
+        prev[0],
+        prev[1],
+        stockTopZ + probeConfig.zThickness + probeConfig.retractZ,
+      ]);
       setRunState('IDLE');
       pushLog(
         'rx',
-        `ok — Stock Top Z0 set (block ${machine.probeThickness}mm compensated), retracted to Z+${machine.safeZ}mm`
+        `ok — Stock Top Z0 set (block ${probeConfig.zThickness}mm compensated), retracted +${probeConfig.retractZ}mm above plate.`
       );
     }, 550);
   };
 
-  const handleProbeXYZ = () => {
+  const handleProbeXYZ = async () => {
     if (runState === 'ESTOP' || runState === 'RUNNING') return;
-    pushLog('info', `Probing XYZ corner block (${machine.probeThickness}mm)…`);
+    const meta = PROBE_CORNER_META[probeConfig.corner];
+    const macro = buildProbeXYZMacro(probeConfig, machine.dialect);
+    const execLines = macro.filter((l) => !l.startsWith('('));
+
+    pushLog(
+      'info',
+      `Probing XYZ Corner (${meta.label}) — Block Z=${probeConfig.zThickness}mm, XY=${probeConfig.xOffset}×${probeConfig.yOffset}mm, Bit Ø${probeConfig.bitDiameter}mm…`
+    );
+
+    if (piCfg.mode === 'pi-live' && piConnected) {
+      setRunState('HOMING');
+      for (const line of execLines) {
+        await sendGcode(line);
+      }
+      setRunState('IDLE');
+      return;
+    }
+
     setRunState('HOMING');
+    pushLog(
+      'tx',
+      `G38.2 Z-${probeConfig.maxTravel} F${probeConfig.fastFeed} -> X(${
+        meta.xProbeDir > 0 ? '+' : '-'
+      }) -> Y(${meta.yProbeDir > 0 ? '+' : '-'})`
+    );
+    const stockDims = getEffectiveStockDims(stock, part, placement);
+    const cornerX =
+      probeConfig.corner === 'front-right' || probeConfig.corner === 'rear-right'
+        ? stock.bedPositionX + stockDims.width
+        : stock.bedPositionX;
+    const cornerY =
+      probeConfig.corner === 'rear-left' || probeConfig.corner === 'rear-right'
+        ? stock.bedPositionY + stockDims.depth
+        : stock.bedPositionY;
+
     setTimeout(() => {
-      setWcsOffset([stock.bedPositionX, stock.bedPositionY, stock.thickness]);
+      setWcsOffset([cornerX, cornerY, stockDims.thickness]);
       setMcs([
-        stock.bedPositionX,
-        stock.bedPositionY,
-        stock.thickness + machine.safeZ,
+        cornerX,
+        cornerY,
+        stockDims.thickness + probeConfig.zThickness + probeConfig.retractZ,
       ]);
       setRunState('IDLE');
-      pushLog('rx', 'ok — WCS X0 Y0 Z0 locked on stock corner.');
+      pushLog(
+        'rx',
+        `ok — WCS X0 Y0 Z0 locked on ${meta.label} corner (Z=${probeConfig.zThickness}mm, XY=${probeConfig.xOffset}×${probeConfig.yOffset}mm, Bit Ø${probeConfig.bitDiameter}mm).`
+      );
     }, 700);
   };
 
@@ -594,7 +661,7 @@ export function CncControlView() {
               );
             })}
 
-            {/* Probe Block & Homing Quick Actions */}
+            {/* Homing & Quick Zero */}
             <div className="grid grid-cols-2 gap-1.5 pt-1">
               <button
                 onClick={() => void sendGcode('G28')}
@@ -613,18 +680,48 @@ export function CncControlView() {
                 <Crosshair className="w-3.5 h-3.5 text-emerald-400" />
                 Zero XY
               </button>
-              <button
-                onClick={handleProbeZ}
-                className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 py-1.5 text-[11px] font-semibold text-sky-300 cursor-pointer"
-              >
-                Probe Z ({machine.probeThickness}mm)
-              </button>
-              <button
-                onClick={handleProbeXYZ}
-                className="flex items-center justify-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 py-1.5 text-[11px] font-semibold text-amber-300 cursor-pointer"
-              >
-                Probe XYZ Corner
-              </button>
+            </div>
+
+            {/* Touch Probe Block with Dedicated Probe Settings Button */}
+            <div className="rounded-lg border border-zinc-800 bg-zinc-950/75 p-2 space-y-2">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Touch Probe
+                  </div>
+                  <div className="text-[10px] font-mono text-zinc-400 truncate">
+                    <span className="text-amber-300 font-semibold">
+                      {PROBE_CORNER_META[probeConfig.corner].short}
+                    </span>{' '}
+                    · Z{probeConfig.zThickness} · XY{probeConfig.xOffset}×{probeConfig.yOffset} · Ø{probeConfig.bitDiameter}
+                  </div>
+                </div>
+                <button
+                  onClick={() => setShowProbeSettings(true)}
+                  className="flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 px-2 py-1 text-[10px] font-semibold text-zinc-200 cursor-pointer shrink-0 transition-colors"
+                  title="Configure probe Z thickness, XY corner wall offsets, bit diameter & probe corner"
+                >
+                  <Sliders className="w-3 h-3 text-amber-400" />
+                  Settings
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  onClick={() => void handleProbeZ()}
+                  className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 py-1.5 px-2 text-[11px] font-semibold text-sky-300 cursor-pointer"
+                  title={`Probe Z only (Block Z=${probeConfig.zThickness}mm)`}
+                >
+                  Probe Z ({probeConfig.zThickness}mm)
+                </button>
+                <button
+                  onClick={() => void handleProbeXYZ()}
+                  className="flex items-center justify-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 py-1.5 px-2 text-[11px] font-semibold text-amber-300 cursor-pointer truncate"
+                  title={`Probe XYZ on ${PROBE_CORNER_META[probeConfig.corner].label} corner (X=${probeConfig.xOffset}mm, Y=${probeConfig.yOffset}mm, Bit Ø${probeConfig.bitDiameter}mm)`}
+                >
+                  XYZ ({PROBE_CORNER_META[probeConfig.corner].label})
+                </button>
+              </div>
             </div>
           </section>
 
@@ -1153,6 +1250,13 @@ export function CncControlView() {
           </section>
         </div>
       </div>
+
+      <ProbeSettingsModal
+        open={showProbeSettings}
+        onClose={() => setShowProbeSettings(false)}
+        onRunProbeZ={() => void handleProbeZ()}
+        onRunProbeXYZ={() => void handleProbeXYZ()}
+      />
     </div>
   );
 }

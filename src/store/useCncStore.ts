@@ -29,6 +29,10 @@ import {
   type PiConnectionConfig,
   type PiOnlineStatus,
 } from '../cam/piBridgeClient';
+import {
+  DEFAULT_PROBE_CONFIG,
+  type ProbeConfig,
+} from '../cam/probeMacro';
 import type {
   CamOperation,
   ExtractedFeature,
@@ -62,6 +66,27 @@ export type ExportModalIntent = 'export' | 'send-to-machine';
 
 const THEME_STORAGE_KEY = 'cnc-slice-theme-v1';
 const PI_CFG_STORAGE_KEY = 'cnc-slice-pi-control-v1';
+const PROBE_CFG_STORAGE_KEY = 'cnc-slice-probe-config-v1';
+
+function loadSavedProbeConfig(): ProbeConfig {
+  try {
+    const raw = localStorage.getItem(PROBE_CFG_STORAGE_KEY);
+    if (raw) {
+      return { ...DEFAULT_PROBE_CONFIG, ...JSON.parse(raw) };
+    }
+  } catch {
+    // ignore
+  }
+  return { ...DEFAULT_PROBE_CONFIG };
+}
+
+function saveProbeConfig(cfg: ProbeConfig) {
+  try {
+    localStorage.setItem(PROBE_CFG_STORAGE_KEY, JSON.stringify(cfg));
+  } catch {
+    // ignore
+  }
+}
 
 function defaultPiConfig(): PiConnectionConfig {
   return {
@@ -459,6 +484,7 @@ export interface CncState {
   /** Shared Raspberry Pi / CNC connection config, live online probe status & sent job queue */
   piConfig: PiConnectionConfig;
   piStatus: PiOnlineStatus;
+  probeConfig: ProbeConfig;
   sentMachineQueue: MachineQueuedFile[];
   activeQueuedJobId: string | null;
   cameraCommand: { preset: CameraPreset; seq: number };
@@ -523,6 +549,8 @@ export interface CncState {
   // Actions — Raspberry Pi / Machine Online & Job Queue
   updatePiConfig: (patch: Partial<PiConnectionConfig>) => void;
   checkPiConnection: (silent?: boolean) => Promise<PiOnlineStatus>;
+  updateProbeConfig: (patch: Partial<ProbeConfig>) => void;
+  resetProbeConfig: () => void;
   setSentMachineQueue: (files: MachineQueuedFile[]) => void;
   updateQueuedFileStatus: (id: string, status: MachineQueuedFile['status']) => void;
   setActiveQueuedJobId: (id: string | null) => void;
@@ -681,6 +709,7 @@ export const useCncStore = create<CncState>((set, get) => ({
     lastCheckedAt: null,
     supportsSdUpload: false,
   },
+  probeConfig: loadSavedProbeConfig(),
   sentMachineQueue: [],
   activeQueuedJobId: null,
   cameraCommand: { preset: 'stock', seq: 0 },
@@ -1150,6 +1179,33 @@ export const useCncStore = create<CncState>((set, get) => ({
       const next = { ...state.piConfig, ...patch };
       savePiConfig(next);
       return { piConfig: next };
+    }),
+
+  updateProbeConfig: (patch) =>
+    set((state) => {
+      const next: ProbeConfig = { ...state.probeConfig, ...patch };
+      saveProbeConfig(next);
+      const machines =
+        patch.zThickness !== undefined
+          ? state.machines.map((m) =>
+              m.id === state.activeMachineId
+                ? { ...m, probeThickness: patch.zThickness! }
+                : m
+            )
+          : state.machines;
+      return { probeConfig: next, machines };
+    }),
+
+  resetProbeConfig: () =>
+    set((state) => {
+      const next = { ...DEFAULT_PROBE_CONFIG };
+      saveProbeConfig(next);
+      const machines = state.machines.map((m) =>
+        m.id === state.activeMachineId
+          ? { ...m, probeThickness: next.zThickness }
+          : m
+      );
+      return { probeConfig: next, machines };
     }),
 
   checkPiConnection: async (silent = false) => {
