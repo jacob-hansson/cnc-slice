@@ -3,46 +3,57 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { DetectedZLevel, LoadedPart } from '../types/cam';
 
 function makeRoundedRectShape(w: number, h: number, r: number): THREE.Shape {
-  const shape = new THREE.Shape();
-  const x = -w / 2;
-  const y = -h / 2;
-  shape.moveTo(x + r, y);
-  shape.lineTo(x + w - r, y);
-  shape.quadraticCurveTo(x + w, y, x + w, y + r);
-  shape.lineTo(x + w, y + h - r);
-  shape.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  shape.lineTo(x + r, y + h);
-  shape.quadraticCurveTo(x, y + h, x, y + h - r);
-  shape.lineTo(x, y + r);
-  shape.quadraticCurveTo(x, y, x + r, y);
-  return shape;
+  const pts: THREE.Vector2[] = [];
+  const hw = w / 2;
+  const hh = h / 2;
+  const corners: Array<[number, number, number, number]> = [
+    [hw - r, -hh + r, -Math.PI / 2, 0],
+    [hw - r, hh - r, 0, Math.PI / 2],
+    [-hw + r, hh - r, Math.PI / 2, Math.PI],
+    [-hw + r, -hh + r, Math.PI, (3 * Math.PI) / 2],
+  ];
+  const segs = 12;
+  for (const [cx, cy, a0, a1] of corners) {
+    for (let i = 0; i <= segs; i++) {
+      const a = a0 + ((a1 - a0) * i) / segs;
+      pts.push(new THREE.Vector2(cx + Math.cos(a) * r, cy + Math.sin(a) * r));
+    }
+  }
+  return new THREE.Shape(pts);
 }
 
 function makeCircleHole(cx: number, cy: number, radius: number, segments = 48): THREE.Path {
-  const path = new THREE.Path();
-  path.absarc(cx, cy, radius, 0, Math.PI * 2, true);
-  // Ensure smooth discretization via curveSegments on ExtrudeGeometry
-  void segments;
-  return path;
+  const pts: THREE.Vector2[] = [];
+  // Clockwise winding for holes (opposite of CCW outer shape)
+  for (let i = 0; i < segments; i++) {
+    const a = -(i / segments) * Math.PI * 2;
+    pts.push(new THREE.Vector2(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius));
+  }
+  return new THREE.Path(pts);
 }
 
 function makeRoundedRectHole(cx: number, cy: number, w: number, h: number, r: number): THREE.Path {
-  const p = new THREE.Path();
-  const x = cx - w / 2;
-  const y = cy - h / 2;
-  p.moveTo(x + r, y);
-  p.lineTo(x + w - r, y);
-  p.quadraticCurveTo(x + w, y, x + w, y + r);
-  p.lineTo(x + w, y + h - r);
-  p.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  p.lineTo(x + r, y + h);
-  p.quadraticCurveTo(x, y + h, x, y + h - r);
-  p.lineTo(x, y + r);
-  p.quadraticCurveTo(x, y, x + r, y);
-  return p;
+  const pts: THREE.Vector2[] = [];
+  const hw = w / 2;
+  const hh = h / 2;
+  const corners: Array<[number, number, number, number]> = [
+    [cx + hw - r, cy - hh + r, -Math.PI / 2, 0],
+    [cx + hw - r, cy + hh - r, 0, Math.PI / 2],
+    [cx - hw + r, cy + hh - r, Math.PI / 2, Math.PI],
+    [cx - hw + r, cy - hh + r, Math.PI, (3 * Math.PI) / 2],
+  ];
+  const segs = 10;
+  for (const [kx, ky, a0, a1] of corners) {
+    for (let i = 0; i <= segs; i++) {
+      const a = a0 + ((a1 - a0) * i) / segs;
+      pts.push(new THREE.Vector2(kx + Math.cos(a) * r, ky + Math.sin(a) * r));
+    }
+  }
+  pts.reverse(); // Clockwise winding for hole
+  return new THREE.Path(pts);
 }
 
-export function detectHorizontalLevels(positions: Float32Array, normals: Float32Array, totalHeight: number): DetectedZLevel[] {
+export function detectHorizontalLevels(positions: Float32Array, _normals: Float32Array, totalHeight: number): DetectedZLevel[] {
   const buckets = new Map<number, { zSum: number; area: number; count: number }>();
   const triCount = Math.floor(positions.length / 9);
 
@@ -55,10 +66,6 @@ export function detectHorizontalLevels(positions: Float32Array, normals: Float32
 
   for (let i = 0; i < triCount; i++) {
     const idx = i * 9;
-    // Check average normal Z (upward-facing flat faces)
-    const nz = (normals[idx + 2] + normals[idx + 5] + normals[idx + 8]) / 3;
-    if (nz < 0.96) continue;
-
     const z0 = positions[idx + 2];
     const z1 = positions[idx + 5];
     const z2 = positions[idx + 8];
@@ -73,8 +80,15 @@ export function detectHorizontalLevels(positions: Float32Array, normals: Float32
     ab.subVectors(b, a);
     ac.subVectors(c, a);
     cross.crossVectors(ab, ac);
-    const area = 0.5 * cross.length();
-    if (area < 0.1) continue;
+    const len = cross.length();
+    if (len < 1e-5) continue;
+
+    // Geometric face normal check (immune to vertex normal smoothing or flipped STL caps)
+    const absNz = Math.abs(cross.z) / len;
+    if (absNz < 0.96) continue;
+
+    const area = 0.5 * len;
+    if (area < 0.05) continue;
 
     const key = Math.round(zAvg * 20) / 20; // 0.05 mm quantization
     const prev = buckets.get(key);
@@ -169,10 +183,7 @@ export function createSampleMobulaPlate(): LoadedPart {
   });
   layer3.translate(0, 0, 5.5);
 
-  const merged = mergeGeometries(
-    [layer1.toNonIndexed(), layer2.toNonIndexed(), layer3.toNonIndexed()],
-    false
-  );
+  const merged = mergeGeometries([layer1, layer2, layer3], false);
   if (!merged) {
     throw new Error('Failed to build sample Mobula plate geometry');
   }

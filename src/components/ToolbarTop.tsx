@@ -1,10 +1,12 @@
 import {
+  Activity,
   Box,
   Cpu,
   Eye,
   Focus,
   Grid3x3,
   Layers,
+  Route,
 } from 'lucide-react';
 import { useCncStore, type CameraPreset } from '../store/useCncStore';
 
@@ -25,6 +27,8 @@ export function ToolbarTop() {
   const showStock = useCncStore((s) => s.showStock);
   const showWireframe = useCncStore((s) => s.showWireframe);
   const showZLevels = useCncStore((s) => s.showZLevels);
+  const showToolpaths = useCncStore((s) => s.showToolpaths);
+  const showRapids = useCncStore((s) => s.showRapids);
   const toggleDisplay = useCncStore((s) => s.toggleDisplay);
   const triggerCamera = useCncStore((s) => s.triggerCamera);
   const machines = useCncStore((s) => s.machines);
@@ -45,8 +49,8 @@ export function ToolbarTop() {
             <span className="font-semibold text-sm tracking-tight text-zinc-100">
               CNC Slice
             </span>
-            <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium text-sky-400">
-              v0.1 Setup
+            <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400">
+              v0.2 Auto-Slicer
             </span>
           </div>
           <p className="text-[11px] text-zinc-500">
@@ -74,6 +78,18 @@ export function ToolbarTop() {
 
       {/* Viewport Display Toggles */}
       <div className="flex items-center gap-1.5">
+        <TogglePill
+          active={showToolpaths}
+          onClick={() => toggleDisplay('showToolpaths')}
+          icon={<Route className="w-3.5 h-3.5" />}
+          label="Paths"
+        />
+        <TogglePill
+          active={showRapids}
+          onClick={() => toggleDisplay('showRapids')}
+          icon={<Activity className="w-3.5 h-3.5" />}
+          label="Rapids"
+        />
         <TogglePill
           active={showBed}
           onClick={() => toggleDisplay('showBed')}

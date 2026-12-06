@@ -12,6 +12,8 @@ import { loadCadFile } from '../geometry/loaders';
 import { MachineBed } from './MachineBed';
 import { StockBlock } from './StockBlock';
 import { PartMesh } from './PartMesh';
+import { ToolpathViewer } from './ToolpathViewer';
+import { SimulatorBar } from './SimulatorBar';
 
 // Enforce native CNC Z-Up coordinate system globally in Three.js
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
@@ -143,8 +145,11 @@ export function Viewport3D() {
         <MachineBed />
         <StockBlock />
         <PartMesh />
+        <ToolpathViewer />
         <CameraRig />
       </Canvas>
+
+      <SimulatorBar />
 
       {/* Drag & drop overlay */}
       {isDragging && (

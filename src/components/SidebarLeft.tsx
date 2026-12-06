@@ -17,6 +17,7 @@ import {
 } from '../store/useCncStore';
 import { loadCadFile } from '../geometry/loaders';
 import type { XYOriginMode } from '../types/cam';
+import { ToolLibraryPanel } from './ToolLibraryPanel';
 
 type SidebarTab = 'setup' | 'machine' | 'tools';
 
@@ -30,8 +31,6 @@ export function SidebarLeft() {
   const updateActiveMachine = useCncStore((s) => s.updateActiveMachine);
 
   const materials = useCncStore((s) => s.materials);
-  const tools = useCncStore((s) => s.tools);
-  const presets = useCncStore((s) => s.presets);
 
   const part = useCncStore((s) => s.part);
   const placement = useCncStore((s) => s.placement);
@@ -76,7 +75,7 @@ export function SidebarLeft() {
     : 0;
 
   return (
-    <aside className="w-[340px] shrink-0 border-r border-zinc-800/90 bg-zinc-950 flex flex-col h-full">
+    <aside className="w-[310px] shrink-0 border-r border-zinc-800/90 bg-zinc-950 flex flex-col h-full">
       {/* Tabs */}
       <div className="grid grid-cols-3 border-b border-zinc-800/90 p-1.5 gap-1 bg-zinc-900/50">
         <TabButton
@@ -479,7 +478,7 @@ export function SidebarLeft() {
                   })}
                 </div>
                 <p className="text-[11px] text-zinc-500 mt-2">
-                  Next milestone: Auto-Slice turns these Z-levels into Facing, Bearing Pockets, and Tabbed Contour G-code.
+                  Used by Auto-Slice to generate Facing, Pocket, Bore, and Tabbed Contour passes.
                 </p>
               </Section>
             )}
@@ -589,54 +588,7 @@ export function SidebarLeft() {
           </Section>
         )}
 
-        {tab === 'tools' && (
-          <div className="space-y-4">
-            <Section title="Tool Library (Starter)">
-              <div className="space-y-2">
-                {tools.map((t) => (
-                  <div
-                    key={t.id}
-                    className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-2.5 text-xs space-y-1"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium text-zinc-100">{t.name}</span>
-                      <span className="font-mono text-sky-400">Ø{t.diameter}mm</span>
-                    </div>
-                    <div className="text-[11px] text-zinc-400">
-                      {t.flutes}F · Flute {t.fluteLength}mm · Shank Ø{t.shankDiameter}mm
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </Section>
-
-            <Section title="Aluminum 6061 Cut Recipes">
-              <div className="space-y-2">
-                {presets.map((p) => {
-                  const tool = tools.find((t) => t.id === p.toolId);
-                  return (
-                    <div
-                      key={p.id}
-                      className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-2.5 text-[11px] space-y-1"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold uppercase tracking-wide text-amber-300">
-                          {p.operation}
-                        </span>
-                        <span className="text-zinc-400">{tool?.name}</span>
-                      </div>
-                      <div className="grid grid-cols-3 gap-1 font-mono text-zinc-300 pt-1">
-                        <span>{p.rpm} RPM</span>
-                        <span>F{p.feedRate}</span>
-                        <span>DoC {p.stepdown}mm</span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </Section>
-          </div>
-        )}
+        {tab === 'tools' && <ToolLibraryPanel />}
       </div>
     </aside>
   );
