@@ -169,19 +169,23 @@ function OrientTurntableScene({
       <directionalLight position={[-240, 260, 200]} intensity={0.5} color="#93c5fd" />
       <Environment preset="warehouse" environmentIntensity={0.38} />
 
-      {/* Z=0 Reference Spoilboard Plate */}
-      <mesh position={[0, 0, -2]}>
-        <boxGeometry args={[plateSize, plateSize, 3.6]} />
+      {/* Semi-transparent Z=0 Reference Spoilboard (pointer-transparent so you can orbit underneath & click downward faces!) */}
+      <mesh position={[0, 0, -0.45]} raycast={() => null}>
+        <planeGeometry args={[plateSize, plateSize]} />
         <meshStandardMaterial
-          color={isLight ? '#d6cfc4' : '#1b1a18'}
-          roughness={0.92}
+          color={isLight ? '#94a3b8' : '#334155'}
+          transparent
+          opacity={isLight ? 0.18 : 0.22}
+          roughness={0.85}
+          side={THREE.DoubleSide}
+          depthWrite={false}
         />
       </mesh>
-      <lineSegments geometry={gridGeom}>
+      <lineSegments geometry={gridGeom} position={[0, 0, -0.4]} raycast={() => null}>
         <lineBasicMaterial
-          color={isLight ? '#a8b1be' : '#2c313b'}
+          color={isLight ? '#64748b' : '#475569'}
           transparent
-          opacity={0.75}
+          opacity={0.4}
         />
       </lineSegments>
 
