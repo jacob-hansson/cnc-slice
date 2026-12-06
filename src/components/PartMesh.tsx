@@ -12,6 +12,8 @@ export function PartMesh() {
   const placement = useCncStore((s) => s.placement);
   const stock = useCncStore((s) => s.stock);
   const materials = useCncStore((s) => s.materials);
+  const showPartModel = useCncStore((s) => s.showPartModel);
+  const showStockSim = useCncStore((s) => s.showStockSim);
   const showWireframe = useCncStore((s) => s.showWireframe);
   const showZLevels = useCncStore((s) => s.showZLevels);
 
@@ -60,7 +62,7 @@ export function PartMesh() {
     };
   }, [geometry, edgesGeometry]);
 
-  if (!part || !geometry || !edgesGeometry) return null;
+  if (!part || !geometry || !edgesGeometry || !showPartModel) return null;
 
   const dims = getEffectiveStockDims(stock, part, placement);
   const [px, py, pz] = getOrientedPartSize(part, placement);
@@ -75,13 +77,24 @@ export function PartMesh() {
 
   return (
     <group name="loaded-part" position={[partX, partY, partBottomZ]}>
-      <mesh geometry={geometry} castShadow receiveShadow>
-        <meshStandardMaterial
-          color={activeMaterial.color}
-          roughness={activeMaterial.roughness}
-          metalness={activeMaterial.metalness}
-          wireframe={showWireframe}
-        />
+      <mesh geometry={geometry} castShadow={!showStockSim} receiveShadow>
+        {showStockSim ? (
+          /* Translucent ghost overlay when comparing CAD model against live Stock Sim */
+          <meshStandardMaterial
+            color="#38bdf8"
+            transparent
+            opacity={0.32}
+            roughness={0.3}
+            depthWrite={false}
+          />
+        ) : (
+          <meshStandardMaterial
+            color={activeMaterial.color}
+            roughness={activeMaterial.roughness}
+            metalness={activeMaterial.metalness}
+            wireframe={showWireframe}
+          />
+        )}
       </mesh>
 
       {/* Crisp CAD silhouette edges */}

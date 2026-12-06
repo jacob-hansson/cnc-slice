@@ -14,28 +14,28 @@ export type Polygon2D = Point2D[];
 export interface MachineProfile {
   id: string;
   name: string;
-  frameX: number; // Outer machine footprint (mm), e.g. 1500
-  frameY: number; // Outer machine footprint (mm), e.g. 1000
-  workAreaX: number; // Usable travel X (mm), e.g. 1270
-  workAreaY: number; // Usable travel Y (mm), e.g. 770
-  workAreaZ: number; // Usable Z travel (mm), e.g. 95
-  safeZ: number; // Retract height above Z0 (mm), e.g. 15
-  clearanceZ: number; // Rapid move height between cuts (mm), e.g. 5
+  frameX: number;
+  frameY: number;
+  workAreaX: number;
+  workAreaY: number;
+  workAreaZ: number;
+  safeZ: number;
+  clearanceZ: number;
   dialect: ControllerDialect;
   spindleMode: SpindleMode;
   maxRpm: number;
   spindleSpinupSec: number;
-  probeThickness: number; // Z probe block height (mm)
+  probeThickness: number;
 }
 
 export interface StockConfig {
   mode: StockMode;
-  width: number; // X (mm)
-  depth: number; // Y (mm)
-  thickness: number; // Z (mm)
-  marginXY: number; // Used in fit-part mode (mm per side)
-  topOffsetZ: number; // Facing allowance above part top (mm)
-  bedPositionX: number; // Where stock front-left sits on WorkBee bed (mm)
+  width: number;
+  depth: number;
+  thickness: number;
+  marginXY: number;
+  topOffsetZ: number;
+  bedPositionX: number;
   bedPositionY: number;
   xyOrigin: XYOriginMode;
   zOrigin: ZOriginMode;
@@ -43,16 +43,16 @@ export interface StockConfig {
 }
 
 export interface PartPlacement {
-  offsetX: number; // Offset from stock center (mm)
+  offsetX: number;
   offsetY: number;
-  rotationZ: number; // Degrees around Z
-  flipX: boolean; // Flip 180° around X (invert top/bottom)
-  orientAxis: 'z' | 'y' | 'x'; // Which model axis points UP (+Z)
+  rotationZ: number;
+  flipX: boolean;
+  orientAxis: 'z' | 'y' | 'x';
 }
 
 export interface DetectedZLevel {
-  z: number; // Z height from part bottom (mm)
-  area: number; // Approximate surface area (mm^2)
+  z: number;
+  area: number;
   faceCount: number;
   kind: 'bottom' | 'top' | 'pocket-floor' | 'step';
 }
@@ -70,18 +70,44 @@ export interface LoadedPart {
   detectedLevels: DetectedZLevel[];
 }
 
+export type ToolType =
+  | 'flat-endmill'
+  | 'ball-endmill'
+  | 'bull-endmill'
+  | 'chamfer'
+  | 'tapered'
+  | 'roundover'
+  | 'slot-cutter'
+  | 'drill';
+
 export interface ToolDef {
   id: string;
   name: string;
-  type: 'flat-endmill' | 'ball-endmill' | 'chamfer' | 'drill';
-  diameter: number; // mm
+  type: ToolType;
+  /** Major cutting diameter (mm) */
+  diameter: number;
   flutes: number;
-  fluteLength: number; // mm
-  shankDiameter: number; // mm
+  /** Flute / cutting edge length (LOC, mm) */
+  fluteLength: number;
+  /** Overall length (OAL, mm) */
+  overallLength: number;
+  shankDiameter: number;
+  /** Corner radius for bull-nose or roundover radius for corner-rounding bit (mm) */
+  cornerRadius?: number;
+  /** Flat tip diameter for chamfer/V-bit, tapered mill, or pilot diameter for roundover (mm) */
+  tipDiameter?: number;
+  /** Included tip angle for chamfer mill / V-bit / drill (degrees, e.g. 90, 60, 118) */
+  includedAngle?: number;
+  /** Taper angle per side for tapered endmills (degrees, e.g. 5.4) */
+  taperAngle?: number;
+  /** Neck/arbor diameter for slot / T-slot cutters (mm) */
+  neckDiameter?: number;
+  /** Cutting disc height/thickness for slot / T-slot cutters (mm) */
+  cutterHeight?: number;
   notes?: string;
 }
 
-export type OperationType = 'facing' | 'pocket' | 'bore' | 'contour';
+export type OperationType = 'facing' | 'pocket' | 'bore' | 'contour' | 'chamfer';
 
 export interface MaterialCutPreset {
   id: string;
@@ -89,39 +115,33 @@ export interface MaterialCutPreset {
   toolId: string;
   operation: OperationType;
   rpm: number;
-  feedRate: number; // mm/min
-  plungeRate: number; // mm/min
-  rampAngleDeg: number; // deg
-  stepdown: number; // DoC (mm)
-  stepoverPct: number; // WoC (% of tool diameter)
-  finishingAllowance: number; // Radial stock to leave for finish pass (mm)
+  feedRate: number;
+  plungeRate: number;
+  rampAngleDeg: number;
+  stepdown: number;
+  stepoverPct: number;
+  finishingAllowance: number;
   climbMilling: boolean;
 }
 
 export interface MaterialDef {
   id: string;
   name: string;
+  category: 'metal' | 'plastic' | 'wood' | 'composite';
   color: string;
   roughness: number;
   metalness: number;
 }
 
-/** Extracted 2.5D geometric feature in Part Local XY (centered at 0,0) and Z from part bottom (0..H) */
 export interface ExtractedFeature {
   id: string;
   kind: 'outer-contour' | 'pocket' | 'bore';
   name: string;
-  /** Outer loop(s) of this feature */
   outer: Polygon2D;
-  /** Optional islands inside a pocket */
   islands: Polygon2D[];
-  /** Part-local Z where cutting begins (measured from part bottom, e.g. 10.0) */
   topZ: number;
-  /** Part-local Z where cutting ends (measured from part bottom, e.g. 4.0 or 0.0) */
   bottomZ: number;
-  /** True if feature breaks through part bottom (bottomZ <= 0.05) */
   isThrough: boolean;
-  /** Circle metadata when feature is circular (bearing seat / bolt hole) */
   circle?: {
     cx: number;
     cy: number;
@@ -136,37 +156,37 @@ export interface CamOperation {
   type: OperationType;
   enabled: boolean;
   toolId: string;
-  /** Feature IDs this operation machines (empty for facing, which uses stock bounds) */
   featureIds: string[];
 
-  // Cutting parameters (initialized from tool+material preset, user-overridable)
   rpm: number;
-  feedRate: number; // mm/min
-  plungeRate: number; // mm/min
-  rampAngleDeg: number; // deg
-  stepdown: number; // mm
-  stepoverPct: number; // % of tool diameter
-  finishingAllowance: number; // mm radial finish pass
+  feedRate: number;
+  plungeRate: number;
+  rampAngleDeg: number;
+  stepdown: number;
+  stepoverPct: number;
+  finishingAllowance: number;
   climbMilling: boolean;
 
-  // Depth overrides (part-local Z or extra through-cut)
-  throughCutExtra: number; // extra depth below part bottom (e.g. 0.2 mm)
+  throughCutExtra: number;
 
-  // Tabs (for contour operations)
+  // Tabs (contour)
   tabsEnabled: boolean;
   tabCount: number;
-  tabWidth: number; // mm
-  tabHeight: number; // mm
+  tabWidth: number;
+  tabHeight: number;
+
+  // Chamfer settings (chamfer op)
+  chamferWidth: number; // Horizontal chamfer width (mm), e.g. 1.0
+  chamferTipOffset: number; // Extra depth past chamfer bottom so tip clears edge (mm), e.g. 0.5
 }
 
 export type MoveKind = 'rapid' | 'plunge' | 'ramp' | 'cut' | 'finish' | 'tab';
 
 export interface ToolpathMove {
   kind: MoveKind;
-  /** Coordinates in WCS (same coordinates emitted to G-code!) */
   from: [number, number, number];
   to: [number, number, number];
-  feedRate: number; // mm/min (0 for rapid)
+  feedRate: number;
 }
 
 export interface GeneratedOpToolpath {

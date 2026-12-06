@@ -11,6 +11,7 @@ import {
 import { loadCadFile } from '../geometry/loaders';
 import { MachineBed } from './MachineBed';
 import { StockBlock } from './StockBlock';
+import { StockSimulationMesh } from './StockSimulationMesh';
 import { PartMesh } from './PartMesh';
 import { ToolpathViewer } from './ToolpathViewer';
 import { SimulatorBar } from './SimulatorBar';
@@ -144,6 +145,7 @@ export function Viewport3D() {
 
         <MachineBed />
         <StockBlock />
+        <StockSimulationMesh />
         <PartMesh />
         <ToolpathViewer />
         <CameraRig />

@@ -7,50 +7,81 @@ import type {
   ToolDef,
 } from '../types/cam';
 
+export interface ProfileMatchStatus {
+  /** True if this tool has at least one configured profile for this material */
+  hasMaterialProfile: boolean;
+  /** True if this tool has an exact match for this material + operation */
+  hasExactOpProfile: boolean;
+}
+
+export function getToolMaterialStatus(
+  presets: MaterialCutPreset[],
+  toolId: string,
+  materialId: string,
+  operation?: OperationType
+): ProfileMatchStatus {
+  const forMatTool = presets.filter(
+    (p) => p.toolId === toolId && p.materialId === materialId
+  );
+  const hasMaterialProfile = forMatTool.length > 0;
+  const hasExactOpProfile = operation
+    ? forMatTool.some((p) => p.operation === operation)
+    : hasMaterialProfile;
+  return { hasMaterialProfile, hasExactOpProfile };
+}
+
+export interface ResolvedPreset {
+  rpm: number;
+  feedRate: number;
+  plungeRate: number;
+  rampAngleDeg: number;
+  stepdown: number;
+  stepoverPct: number;
+  finishingAllowance: number;
+  climbMilling: boolean;
+  /** True when the tool had NO profile configured for the chosen material */
+  missingMaterialProfile: boolean;
+}
+
 /**
- * Finds the best matching Material + Tool + Operation preset, or computes safe defaults
- * scaled to tool diameter & material if the user hasn't defined an exact recipe yet.
+ * Finds the best matching Material + Tool + Operation preset, or computes safe fallback speeds
+ * while flagging `missingMaterialProfile: true` so the slicer displays a Bambu-style warning.
  */
 export function resolveCutPreset(
   presets: MaterialCutPreset[],
   materialId: string,
   tool: ToolDef,
   operation: OperationType
-): Omit<MaterialCutPreset, 'id' | 'materialId' | 'toolId' | 'operation'> {
+): ResolvedPreset {
   // 1. Exact match (material + tool + operation)
   const exact = presets.find(
     (p) =>
       p.materialId === materialId && p.toolId === tool.id && p.operation === operation
   );
-  if (exact) return exact;
+  if (exact) return { ...exact, missingMaterialProfile: false };
 
-  // 2. Same material + same tool (any op)
+  // 2. Same material + same tool (any op) -> tool IS calibrated for this material
   const sameMatTool = presets.find(
     (p) => p.materialId === materialId && p.toolId === tool.id
   );
-  if (sameMatTool) return sameMatTool;
+  if (sameMatTool) return { ...sameMatTool, missingMaterialProfile: false };
 
-  // 3. Same material + same operation (scaled by tool diameter)
-  const sameMatOp = presets.find(
-    (p) => p.materialId === materialId && p.operation === operation
-  );
-  if (sameMatOp) return sameMatOp;
-
-  // 4. Smart conservative material defaults
-  const isAlu = materialId.includes('alu');
-  const isWood = materialId.includes('ply') || materialId.includes('wood');
+  // 3. NO profile exists for this Tool + Material -> compute safe conservative fallback and flag warning!
+  const isAlu = materialId.includes('alu') || materialId.includes('brass');
+  const isWood = materialId.includes('ply') || materialId.includes('mdf') || materialId.includes('wood');
   const d = tool.diameter;
 
   if (isAlu) {
     return {
       rpm: d <= 4 ? 20000 : 18000,
-      feedRate: Math.round(d <= 4 ? 700 : 950),
-      plungeRate: Math.round(d <= 4 ? 200 : 280),
+      feedRate: Math.round(d <= 4 ? 650 : 900),
+      plungeRate: Math.round(d <= 4 ? 180 : 250),
       rampAngleDeg: 2.0,
-      stepdown: Math.round(Math.min(0.8, d * 0.1) * 100) / 100,
-      stepoverPct: operation === 'facing' ? 60 : 35,
-      finishingAllowance: operation === 'facing' ? 0 : 0.12,
+      stepdown: Math.round(Math.min(0.6, d * 0.09) * 100) / 100,
+      stepoverPct: operation === 'facing' ? 55 : 35,
+      finishingAllowance: operation === 'facing' || operation === 'chamfer' ? 0 : 0.12,
       climbMilling: true,
+      missingMaterialProfile: true,
     };
   }
 
@@ -62,12 +93,12 @@ export function resolveCutPreset(
       rampAngleDeg: 5.0,
       stepdown: Math.round(Math.min(3.0, d * 0.5) * 100) / 100,
       stepoverPct: operation === 'facing' ? 65 : 45,
-      finishingAllowance: 0.1,
+      finishingAllowance: operation === 'facing' || operation === 'chamfer' ? 0 : 0.1,
       climbMilling: true,
+      missingMaterialProfile: true,
     };
   }
 
-  // Plastics (POM/Delrin)
   return {
     rpm: 16000,
     feedRate: 1300,
@@ -75,15 +106,15 @@ export function resolveCutPreset(
     rampAngleDeg: 3.0,
     stepdown: Math.round(Math.min(1.5, d * 0.25) * 100) / 100,
     stepoverPct: operation === 'facing' ? 60 : 40,
-    finishingAllowance: 0.1,
+    finishingAllowance: operation === 'facing' || operation === 'chamfer' ? 0 : 0.1,
     climbMilling: true,
+    missingMaterialProfile: true,
   };
 }
 
 /**
  * One-click Auto-Slice planner:
- * Inspects extracted 2.5D features + stock + primary/detail tools and builds a complete
- * ordered operation list: Facing -> Blind Pockets -> Bearing/Large Bores -> Small Holes -> Tabbed Contour!
+ * Facing -> Blind Pockets -> Bearing/Large Bores -> Small Holes -> Optional Chamfer -> Tabbed Outer Contour
  */
 export function buildAutoSliceOperations(params: {
   features: ExtractedFeature[];
@@ -92,11 +123,23 @@ export function buildAutoSliceOperations(params: {
   presets: MaterialCutPreset[];
   primaryToolId: string;
   detailToolId: string | null;
+  chamferToolId: string | null;
 }): CamOperation[] {
-  const { features, stock, tools, presets, primaryToolId, detailToolId } = params;
+  const {
+    features,
+    stock,
+    tools,
+    presets,
+    primaryToolId,
+    detailToolId,
+    chamferToolId,
+  } = params;
   const primaryTool = tools.find((t) => t.id === primaryToolId) ?? tools[0];
   const detailTool = detailToolId
     ? tools.find((t) => t.id === detailToolId) ?? null
+    : null;
+  const chamferTool = chamferToolId
+    ? tools.find((t) => t.id === chamferToolId) ?? null
     : null;
 
   const ops: CamOperation[] = [];
@@ -130,6 +173,8 @@ export function buildAutoSliceOperations(params: {
       tabCount: 4,
       tabWidth: 8,
       tabHeight: 2.5,
+      chamferWidth: 1.0,
+      chamferTipOffset: 0.5,
       ...extra,
     };
   };
@@ -143,7 +188,7 @@ export function buildAutoSliceOperations(params: {
     );
   }
 
-  // 2. Blind Pockets (non-circular pockets, e.g. lightening pockets)
+  // 2. Blind Pockets
   const pockets = features.filter((f) => f.kind === 'pocket');
   if (pockets.length > 0) {
     ops.push(
@@ -156,8 +201,7 @@ export function buildAutoSliceOperations(params: {
     );
   }
 
-  // 3. Circular Bores — split into Primary Tool bores (e.g. Ø42mm bearing seat, Ø22mm bore)
-  //    and Small/Detail Tool bores (e.g. Ø6.5mm M6 bolt holes) when a smaller tool is selected!
+  // 3. Circular Bores
   const bores = features.filter((f) => f.kind === 'bore');
   const primaryBores: ExtractedFeature[] = [];
   const detailBores: ExtractedFeature[] = [];
@@ -172,7 +216,6 @@ export function buildAutoSliceOperations(params: {
     }
   }
 
-  // Order blind bearing seats before deeper through-bores inside them!
   primaryBores.sort((a, b) => b.topZ - a.topZ || b.bottomZ - a.bottomZ);
 
   if (primaryBores.length > 0) {
@@ -197,8 +240,43 @@ export function buildAutoSliceOperations(params: {
     );
   }
 
-  // 4. Outer Contour (always last, with holding tabs!)
+  // 4. Optional Edge Chamfer / Roundover (runs while plate is still rigidly held in sheet!)
   const outers = features.filter((f) => f.kind === 'outer-contour');
+  if (chamferTool) {
+    const maxTopZ = Math.max(...features.map((f) => f.topZ), 0);
+    // Chamfer top-surface edges (outer contour + top-opening pockets & large bores)
+    const chamferTargets = features
+      .filter((f) => {
+        if (Math.abs(f.topZ - maxTopZ) > 0.25) return false;
+        if (f.kind === 'outer-contour') return true;
+        if (f.kind === 'pocket') return true;
+        if (f.kind === 'bore') {
+          return (f.circle?.diameter ?? 0) > (chamferTool.tipDiameter ?? 0) + 4.0;
+        }
+        return false;
+      })
+      .map((f) => f.id);
+
+    if (chamferTargets.length > 0) {
+      ops.push(
+        makeOp(
+          chamferTool.type === 'roundover'
+            ? `Edge Roundover (${chamferTargets.length})`
+            : `Edge Chamfer 45° (${chamferTargets.length})`,
+          'chamfer',
+          chamferTool,
+          chamferTargets,
+          {
+            chamferWidth: 1.2,
+            chamferTipOffset: 0.5,
+            finishingAllowance: 0,
+          }
+        )
+      );
+    }
+  }
+
+  // 5. Outer Contour (always last, with holding tabs!)
   if (outers.length > 0) {
     ops.push(
       makeOp(

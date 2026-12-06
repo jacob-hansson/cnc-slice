@@ -7,7 +7,8 @@ import {
   useCncStore,
 } from '../store/useCncStore';
 import { computeWcsTransform } from '../cam/toolpathEngine';
-import type { MoveKind, ToolpathMove } from '../types/cam';
+import { ToolMesh3D } from './ToolMesh3D';
+import type { MoveKind, ToolDef, ToolpathMove } from '../types/cam';
 
 const MOVE_COLORS: Record<MoveKind, THREE.Color> = {
   rapid: new THREE.Color('#facc15'),
@@ -21,7 +22,7 @@ const MOVE_COLORS: Record<MoveKind, THREE.Color> = {
 interface FlatMove {
   move: ToolpathMove;
   opId: string;
-  toolDia: number;
+  tool: ToolDef;
   cumTime: number;
   duration: number;
 }
@@ -39,9 +40,11 @@ export function ToolpathViewer() {
 
   const machines = useCncStore((s) => s.machines);
   const activeMachineId = useCncStore((s) => s.activeMachineId);
+  const tools = useCncStore((s) => s.tools);
   const stock = useCncStore((s) => s.stock);
   const part = useCncStore((s) => s.part);
   const placement = useCncStore((s) => s.placement);
+  const showStockSim = useCncStore((s) => s.showStockSim);
 
   const machine = machines.find((m) => m.id === activeMachineId) ?? machines[0];
   const stockDims = getEffectiveStockDims(stock, part, placement);
@@ -58,6 +61,7 @@ export function ToolpathViewer() {
     const list: FlatMove[] = [];
     let t = 0;
     for (const tp of sliceResult.toolpaths) {
+      const tool = tools.find((tl) => tl.id === tp.toolId) ?? tools[0];
       for (const m of tp.moves) {
         const len = Math.hypot(
           m.to[0] - m.from[0],
@@ -69,7 +73,7 @@ export function ToolpathViewer() {
         list.push({
           move: m,
           opId: tp.operationId,
-          toolDia: tp.toolDiameter,
+          tool,
           cumTime: t,
           duration: dur,
         });
@@ -77,7 +81,7 @@ export function ToolpathViewer() {
       }
     }
     return { flatMoves: list, totalDuration: Math.max(t, 0.001) };
-  }, [sliceResult]);
+  }, [sliceResult, tools]);
 
   // Animate simulation playback
   useFrame((_, delta) => {
@@ -123,7 +127,7 @@ export function ToolpathViewer() {
         y + wcs.wcsOriginBedY,
         z + wcs.wcsOriginBedZ,
       ] as [number, number, number],
-      toolDia: active.toolDia,
+      tool: active.tool,
       kind: active.move.kind,
     };
   }, [flatMoves, simProgress, totalDuration, wcs]);
@@ -182,46 +186,33 @@ export function ToolpathViewer() {
     };
   }, [cutGeom, rapidGeom]);
 
-  if (!showToolpaths || !sliceResult || flatMoves.length === 0) return null;
-
-  const rTool = cutterState ? cutterState.toolDia / 2 : 3;
+  if ((!showToolpaths && !showStockSim) || !sliceResult || flatMoves.length === 0) {
+    return null;
+  }
 
   return (
     <group name="toolpaths">
       {/* Cutting / Ramping / Finish / Tab paths */}
-      <lineSegments geometry={cutGeom}>
-        <lineBasicMaterial vertexColors transparent opacity={0.95} />
-      </lineSegments>
+      {showToolpaths && (
+        <lineSegments geometry={cutGeom}>
+          <lineBasicMaterial vertexColors transparent opacity={0.95} />
+        </lineSegments>
+      )}
 
       {/* Rapid travel paths */}
-      {showRapids && (
+      {showToolpaths && showRapids && (
         <lineSegments geometry={rapidGeom}>
           <lineBasicMaterial vertexColors transparent opacity={0.28} />
         </lineSegments>
       )}
 
-      {/* Animated virtual endmill + ER collet nut */}
+      {/* Animated real-shape 3D carbide cutter + ER collet nut */}
       {cutterState && (
         <group position={cutterState.posBed}>
-          {/* Endmill carbide flute section (Z-up cylinder -> rotate X 90°) */}
-          <mesh position={[0, 0, 12]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[rTool, rTool, 24, 24]} />
-            <meshStandardMaterial
-              color={cutterState.kind === 'rapid' ? '#e4e4e7' : '#38bdf8'}
-              metalness={0.85}
-              roughness={0.2}
-            />
-          </mesh>
-          {/* Shank */}
-          <mesh position={[0, 0, 29]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[Math.max(rTool, 3), Math.max(rTool, 3), 12, 20]} />
-            <meshStandardMaterial color="#a1a1aa" metalness={0.9} roughness={0.25} />
-          </mesh>
-          {/* Collet nut */}
-          <mesh position={[0, 0, 42]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[12, 10, 14, 6]} />
-            <meshStandardMaterial color="#27272a" metalness={0.6} roughness={0.4} />
-          </mesh>
+          <ToolMesh3D
+            tool={cutterState.tool}
+            isCutting={cutterState.kind !== 'rapid'}
+          />
         </group>
       )}
     </group>

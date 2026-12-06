@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Code2,
@@ -8,8 +9,10 @@ import {
   Plus,
   Trash2,
   Wand2,
+  Wrench,
 } from 'lucide-react';
 import { useCncStore } from '../store/useCncStore';
+import { getToolMaterialStatus } from '../cam/autoSlice';
 import type { CamOperation, OperationType } from '../types/cam';
 
 function formatTime(sec: number): string {
@@ -23,6 +26,7 @@ const OP_BADGE: Record<OperationType, string> = {
   facing: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
   pocket: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
   bore: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  chamfer: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
   contour: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30',
 };
 
@@ -31,15 +35,20 @@ export function SidebarRight() {
 
   const part = useCncStore((s) => s.part);
   const tools = useCncStore((s) => s.tools);
+  const materials = useCncStore((s) => s.materials);
+  const presets = useCncStore((s) => s.presets);
+  const stockMaterialId = useCncStore((s) => s.stock.materialId);
   const features = useCncStore((s) => s.features);
   const operations = useCncStore((s) => s.operations);
   const primaryToolId = useCncStore((s) => s.primaryToolId);
   const detailToolId = useCncStore((s) => s.detailToolId);
+  const chamferToolId = useCncStore((s) => s.chamferToolId);
   const sliceResult = useCncStore((s) => s.sliceResult);
   const selectedOpId = useCncStore((s) => s.selectedOpId);
 
   const setPrimaryToolId = useCncStore((s) => s.setPrimaryToolId);
   const setDetailToolId = useCncStore((s) => s.setDetailToolId);
+  const setChamferToolId = useCncStore((s) => s.setChamferToolId);
   const runAutoSlice = useCncStore((s) => s.runAutoSlice);
   const addOperation = useCncStore((s) => s.addOperation);
   const updateOperation = useCncStore((s) => s.updateOperation);
@@ -48,6 +57,31 @@ export function SidebarRight() {
   const moveOperation = useCncStore((s) => s.moveOperation);
   const setSelectedOpId = useCncStore((s) => s.setSelectedOpId);
   const setShowGcodeModal = useCncStore((s) => s.setShowGcodeModal);
+  const openToolMaterialConfig = useCncStore((s) => s.openToolMaterialConfig);
+
+  const activeMat =
+    materials.find((m) => m.id === stockMaterialId) ?? materials[0];
+
+  // Find every selected tool (in Auto-Slice selectors or active Operations) missing a profile for activeMat!
+  const missingProfileToolIds = Array.from(
+    new Set(
+      [
+        primaryToolId,
+        detailToolId,
+        chamferToolId,
+        ...operations.filter((o) => o.enabled).map((o) => o.toolId),
+      ]
+        .filter((id): id is string => Boolean(id))
+        .filter(
+          (id) => !getToolMaterialStatus(presets, id, stockMaterialId).hasMaterialProfile
+        )
+    )
+  );
+
+  const toolLabelWithStatus = (t: (typeof tools)[number]) => {
+    const ok = getToolMaterialStatus(presets, t.id, stockMaterialId).hasMaterialProfile;
+    return `${ok ? '✓' : '⚠'} Ø${t.diameter} ${t.name}`;
+  };
 
   const handleDownloadGcode = () => {
     if (!sliceResult) return;
@@ -64,21 +98,24 @@ export function SidebarRight() {
   };
 
   return (
-    <aside className="w-[330px] shrink-0 border-l border-zinc-800/90 bg-zinc-950 flex flex-col h-full">
-      {/* Auto-Slice Header Card */}
+    <aside className="w-[340px] shrink-0 border-l border-zinc-800/90 bg-zinc-950 flex flex-col h-full">
+      {/* Bambu-Style Auto-Slice Header Card */}
       <div className="p-3.5 border-b border-zinc-800/90 bg-zinc-900/40 space-y-2.5">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-            Auto-Slice (2.5D Plate)
+            Auto-Slice ·{' '}
+            <span className="text-sky-300 normal-case">{activeMat.name}</span>
           </span>
           <span className="text-[10px] font-mono text-zinc-500">
-            {features.length} features found
+            {features.length} features
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-2">
           <div>
-            <label className="block text-[10px] text-zinc-400 mb-1">Primary Tool</label>
+            <label className="block text-[10px] text-zinc-400 mb-0.5">
+              Primary Endmill (Pockets, Bores, Contour)
+            </label>
             <select
               value={primaryToolId}
               onChange={(e) => setPrimaryToolId(e.target.value)}
@@ -86,29 +123,78 @@ export function SidebarRight() {
             >
               {tools.map((t) => (
                 <option key={t.id} value={t.id}>
-                  Ø{t.diameter} {t.name}
+                  {toolLabelWithStatus(t)}
                 </option>
               ))}
             </select>
           </div>
-          <div>
-            <label className="block text-[10px] text-zinc-400 mb-1">
-              Small Holes Tool
-            </label>
-            <select
-              value={detailToolId ?? ''}
-              onChange={(e) => setDetailToolId(e.target.value || null)}
-              className="w-full rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-100 focus:border-sky-500 focus:outline-none"
-            >
-              <option value="">None (Single Tool)</option>
-              {tools.map((t) => (
-                <option key={t.id} value={t.id}>
-                  Ø{t.diameter} {t.name}
-                </option>
-              ))}
-            </select>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-[10px] text-zinc-400 mb-0.5">
+                Small Holes Tool
+              </label>
+              <select
+                value={detailToolId ?? ''}
+                onChange={(e) => setDetailToolId(e.target.value || null)}
+                className="w-full rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-100 focus:border-sky-500 focus:outline-none"
+              >
+                <option value="">None (Single)</option>
+                {tools.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {toolLabelWithStatus(t)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[10px] text-zinc-400 mb-0.5">
+                Chamfer / Edge Tool
+              </label>
+              <select
+                value={chamferToolId ?? ''}
+                onChange={(e) => setChamferToolId(e.target.value || null)}
+                className="w-full rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-100 focus:border-sky-500 focus:outline-none"
+              >
+                <option value="">None (No Chamfer)</option>
+                {tools.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {toolLabelWithStatus(t)}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
+
+        {/* Bambu-style Missing Tool × Material Profile Warning Banner! */}
+        {missingProfileToolIds.length > 0 && (
+          <div className="rounded-lg border border-amber-500/50 bg-amber-950/40 p-2.5 text-[11px] text-amber-200 space-y-1.5">
+            <div className="flex items-center gap-1.5 font-semibold text-amber-300">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              Missing {activeMat.name} Profile!
+            </div>
+            {missingProfileToolIds.map((tid) => {
+              const t = tools.find((x) => x.id === tid);
+              if (!t) return null;
+              return (
+                <div
+                  key={tid}
+                  className="flex items-center justify-between gap-2 bg-amber-950/50 rounded px-2 py-1"
+                >
+                  <span className="truncate text-amber-100/90">{t.name}</span>
+                  <button
+                    onClick={() => openToolMaterialConfig(tid, stockMaterialId)}
+                    className="shrink-0 flex items-center gap-1 rounded bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-[10px] px-2 py-0.5 cursor-pointer"
+                  >
+                    <Wrench className="w-2.5 h-2.5" />
+                    Configure
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         <button
           onClick={runAutoSlice}
@@ -120,41 +206,29 @@ export function SidebarRight() {
       </div>
 
       {/* Add Operation Bar */}
-      <div className="px-3.5 py-2 border-b border-zinc-800/80 flex items-center justify-between gap-1">
+      <div className="px-3 py-2 border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-1">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-          Operations ({operations.length})
+          Ops ({operations.length})
         </span>
-        <div className="flex items-center gap-1">
-          {(['facing', 'pocket', 'bore', 'contour'] as OperationType[]).map((t) => (
-            <button
-              key={t}
-              onClick={() => addOperation(t)}
-              className="flex items-center gap-0.5 rounded border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300 capitalize cursor-pointer"
-              title={`Add ${t} operation`}
-            >
-              <Plus className="w-2.5 h-2.5" />
-              {t}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-1">
+          {(['facing', 'pocket', 'bore', 'chamfer', 'contour'] as OperationType[]).map(
+            (t) => (
+              <button
+                key={t}
+                onClick={() => addOperation(t)}
+                className="flex items-center gap-0.5 rounded border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300 capitalize cursor-pointer"
+                title={`Add ${t} operation`}
+              >
+                <Plus className="w-2.5 h-2.5" />
+                {t}
+              </button>
+            )
+          )}
         </div>
       </div>
 
       {/* Operation Stack */}
       <div className="flex-1 overflow-y-auto p-3 space-y-2">
-        {sliceResult && sliceResult.warnings.length > 0 && (
-          <div className="rounded-lg border border-amber-500/40 bg-amber-950/35 p-2.5 text-[11px] text-amber-200 space-y-1">
-            <div className="flex items-center gap-1.5 font-semibold text-amber-300">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              Toolpath Warnings
-            </div>
-            {sliceResult.warnings.map((w, i) => (
-              <p key={i} className="leading-snug text-amber-200/90">
-                • {w}
-              </p>
-            ))}
-          </div>
-        )}
-
         {operations.length === 0 ? (
           <div className="rounded-lg border border-dashed border-zinc-800 p-6 text-center text-xs text-zinc-500">
             No operations yet. Click <span className="text-sky-400">Auto-Slice Plate</span> or add an operation above.
@@ -163,6 +237,9 @@ export function SidebarRight() {
           operations.map((op, idx) => {
             const tp = sliceResult?.toolpaths.find((t) => t.operationId === op.id);
             const tool = tools.find((t) => t.id === op.toolId);
+            const matStatus = tool
+              ? getToolMaterialStatus(presets, tool.id, stockMaterialId, op.type)
+              : { hasMaterialProfile: false, hasExactOpProfile: false };
             const isExpanded = expandedOpId === op.id;
             const isSelected = selectedOpId === op.id;
 
@@ -170,12 +247,13 @@ export function SidebarRight() {
               <div
                 key={op.id}
                 className={`rounded-lg border transition-colors ${
-                  isSelected
+                  !matStatus.hasMaterialProfile && op.enabled
+                    ? 'border-amber-500/50 bg-amber-950/15'
+                    : isSelected
                     ? 'border-sky-500/60 bg-zinc-900/95'
                     : 'border-zinc-800/90 bg-zinc-900/55'
                 }`}
               >
-                {/* Header Row */}
                 <div
                   className="flex items-center gap-2 p-2.5 cursor-pointer"
                   onClick={() => {
@@ -205,8 +283,8 @@ export function SidebarRight() {
                         {op.name}
                       </span>
                     </div>
-                    <div className="mt-1 flex items-center gap-2 text-[10px] text-zinc-400 font-mono">
-                      <span>Ø{tool?.diameter ?? '?'}mm</span>
+                    <div className="mt-1 flex items-center gap-1.5 text-[10px] text-zinc-400 font-mono">
+                      <span>Ø{tool?.diameter ?? '?'}</span>
                       <span>·</span>
                       <span>DoC {op.stepdown}</span>
                       <span>·</span>
@@ -220,6 +298,24 @@ export function SidebarRight() {
                         </>
                       )}
                     </div>
+                    {!matStatus.hasMaterialProfile && tool && (
+                      <div className="mt-1 flex items-center gap-1 text-[10px] text-amber-300">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span className="truncate">
+                          No {activeMat.name} profile for this tool
+                        </span>
+                      </div>
+                    )}
+                    {tp &&
+                      tp.warnings.filter((w) => !w.includes('profile')).length > 0 && (
+                        <div className="mt-1 text-[10px] text-red-300 leading-tight">
+                          {tp.warnings
+                            .filter((w) => !w.includes('profile'))
+                            .map((w, wi) => (
+                              <div key={wi}>• {w}</div>
+                            ))}
+                        </div>
+                      )}
                   </div>
 
                   {/* Reorder & Delete */}
@@ -253,14 +349,19 @@ export function SidebarRight() {
                   </div>
                 </div>
 
-                {/* Expanded Editor */}
                 {isExpanded && (
                   <OperationEditor
                     op={op}
                     tools={tools}
                     features={features}
+                    presets={presets}
+                    stockMaterialId={stockMaterialId}
+                    activeMaterialName={activeMat.name}
                     onChange={(patch) => updateOperation(op.id, patch)}
                     onSelectTool={(toolId) => applyPresetToOperation(op.id, toolId)}
+                    onConfigureToolProfile={(tid) =>
+                      openToolMaterialConfig(tid, stockMaterialId)
+                    }
                   />
                 )}
               </div>
@@ -311,19 +412,30 @@ function OperationEditor({
   op,
   tools,
   features,
+  presets,
+  stockMaterialId,
+  activeMaterialName,
   onChange,
   onSelectTool,
+  onConfigureToolProfile,
 }: {
   op: CamOperation;
   tools: ReturnType<typeof useCncStore.getState>['tools'];
   features: ReturnType<typeof useCncStore.getState>['features'];
+  presets: ReturnType<typeof useCncStore.getState>['presets'];
+  stockMaterialId: string;
+  activeMaterialName: string;
   onChange: (patch: Partial<CamOperation>) => void;
   onSelectTool: (toolId: string) => void;
+  onConfigureToolProfile: (toolId: string) => void;
 }) {
+  const matStatus = getToolMaterialStatus(presets, op.toolId, stockMaterialId, op.type);
+
   const compatibleFeatures = features.filter((f) => {
     if (op.type === 'contour') return f.kind === 'outer-contour';
     if (op.type === 'bore') return f.kind === 'bore';
     if (op.type === 'pocket') return f.kind === 'pocket' || f.kind === 'bore';
+    if (op.type === 'chamfer') return true;
     return false;
   });
 
@@ -337,23 +449,63 @@ function OperationEditor({
 
   return (
     <div className="border-t border-zinc-800/80 px-2.5 py-2.5 space-y-2.5 text-[11px]">
-      {/* Tool picker (auto-loads preset!) */}
       <div>
-        <label className="block text-[10px] text-zinc-400 mb-1">
-          Tool (auto-applies Material recipe)
-        </label>
+        <div className="flex items-center justify-between mb-1">
+          <label className="text-[10px] text-zinc-400">
+            Tool (pulls {activeMaterialName} profile)
+          </label>
+          {matStatus.hasMaterialProfile ? (
+            <span className="inline-flex items-center gap-0.5 text-[10px] text-emerald-400">
+              <CheckCircle2 className="w-3 h-3" />
+              Profile OK
+            </span>
+          ) : (
+            <button
+              onClick={() => onConfigureToolProfile(op.toolId)}
+              className="text-[10px] text-amber-300 underline hover:text-amber-200 cursor-pointer"
+            >
+              Add {activeMaterialName} profile →
+            </button>
+          )}
+        </div>
         <select
           value={op.toolId}
           onChange={(e) => onSelectTool(e.target.value)}
           className="w-full rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-100 focus:border-sky-500 focus:outline-none"
         >
-          {tools.map((t) => (
-            <option key={t.id} value={t.id}>
-              Ø{t.diameter}mm — {t.name}
-            </option>
-          ))}
+          {tools.map((t) => {
+            const ok = getToolMaterialStatus(presets, t.id, stockMaterialId).hasMaterialProfile;
+            return (
+              <option key={t.id} value={t.id}>
+                {ok ? '✓' : '⚠'} Ø{t.diameter}mm — {t.name}
+              </option>
+            );
+          })}
         </select>
       </div>
+
+      {/* Chamfer-specific settings */}
+      {op.type === 'chamfer' && (
+        <div className="rounded border border-amber-500/30 bg-amber-950/20 p-2 space-y-1.5">
+          <div className="text-[10px] font-semibold text-amber-300">
+            Chamfer / Edge Settings
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <MiniNum
+              label="Chamfer Width (mm)"
+              value={op.chamferWidth}
+              step={0.1}
+              onChange={(v) => onChange({ chamferWidth: Math.max(0.1, v) })}
+            />
+            <MiniNum
+              label="Tip Offset (mm)"
+              value={op.chamferTipOffset}
+              step={0.1}
+              onChange={(v) => onChange({ chamferTipOffset: Math.max(0.05, v) })}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Cut parameters */}
       <div className="grid grid-cols-3 gap-1.5">
@@ -390,20 +542,22 @@ function OperationEditor({
         />
       </div>
 
-      <div className="grid grid-cols-2 gap-1.5">
-        <MiniNum
-          label="Finish Pass (mm)"
-          value={op.finishingAllowance}
-          step={0.05}
-          onChange={(v) => onChange({ finishingAllowance: Math.max(0, v) })}
-        />
-        <MiniNum
-          label="Thru-Cut Extra (mm)"
-          value={op.throughCutExtra}
-          step={0.1}
-          onChange={(v) => onChange({ throughCutExtra: Math.max(0, v) })}
-        />
-      </div>
+      {op.type !== 'chamfer' && (
+        <div className="grid grid-cols-2 gap-1.5">
+          <MiniNum
+            label="Finish Pass (mm)"
+            value={op.finishingAllowance}
+            step={0.05}
+            onChange={(v) => onChange({ finishingAllowance: Math.max(0, v) })}
+          />
+          <MiniNum
+            label="Thru-Cut Extra (mm)"
+            value={op.throughCutExtra}
+            step={0.1}
+            onChange={(v) => onChange({ throughCutExtra: Math.max(0, v) })}
+          />
+        </div>
+      )}
 
       {/* Tabs section for contour */}
       {op.type === 'contour' && (

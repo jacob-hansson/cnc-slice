@@ -849,6 +849,98 @@ function generateContour(
   return { moves: mb.moves, warnings };
 }
 
+/**
+ * Generates Edge Chamfer / Corner-Rounding toolpaths along top edges of outer profiles, pockets, and bores.
+ */
+function generateChamfer(
+  op: CamOperation,
+  tool: ToolDef,
+  features: ExtractedFeature[],
+  wcs: WcsTransform
+): { moves: ToolpathMove[]; warnings: string[] } {
+  const warnings: string[] = [];
+  const mb = new MoveBuilder(wcs.safeZ, wcs.clearanceZ);
+
+  const rOuter = tool.diameter / 2;
+  const chamferW = Math.max(0.1, op.chamferWidth || 1.0);
+  const tipOffset = Math.max(0.05, op.chamferTipOffset || 0.5);
+
+  let offsetDist = 0;
+  let cutDepth = 0;
+
+  if (tool.type === 'roundover') {
+    const pilotR = (tool.tipDiameter ?? Math.max(1, tool.diameter - 4)) / 2;
+    const rc = tool.cornerRadius ?? Math.max(0.5, rOuter - pilotR);
+    offsetDist = pilotR + 0.05;
+    cutDepth = rc + 0.05;
+  } else {
+    if (tool.type !== 'chamfer' && tool.type !== 'tapered') {
+      warnings.push(
+        `Tool "${tool.name}" is a ${tool.type}, not a Chamfer or Roundover cutter — using 90° bevel fallback.`
+      );
+    }
+    const angleDeg = tool.includedAngle ?? 90;
+    const halfRad = ((Math.max(10, Math.min(160, angleDeg)) / 2) * Math.PI) / 180;
+    const tanHalf = Math.tan(halfRad);
+    const tipR = (tool.tipDiameter ?? 0) / 2;
+
+    offsetDist = tipR + tipOffset * tanHalf;
+    cutDepth = chamferW / tanHalf + tipOffset;
+
+    if (offsetDist + chamferW > rOuter + 0.05) {
+      warnings.push(
+        `Chamfer width (${chamferW}mm) + tip offset exceeds Ø${tool.diameter}mm cutter radius — reduce chamfer width or pick a wider chamfer mill.`
+      );
+    }
+  }
+
+  for (const feat of features) {
+    const outerWcs = translatePolyToWcs(feat.outer, wcs);
+    const isOuter = feat.kind === 'outer-contour';
+    // Outer contour edges offset OUTWARD (+offsetDist); internal pockets/bores offset INWARD (-offsetDist)
+    const signedOffset = isOuter ? offsetDist : -offsetDist;
+
+    const paths = simplifyPathsD(
+      inflatePathsD([outerWcs], signedOffset, JoinType.Round, EndType.Polygon, 2, 4, 0.02),
+      0.015,
+      true
+    );
+
+    if (paths.length === 0) {
+      warnings.push(`${feat.name}: Too small to chamfer with Ø${tool.diameter}mm cutter.`);
+      continue;
+    }
+
+    const edgeTopZ = feat.topZ + wcs.dz;
+    const zTarget = edgeTopZ - cutDepth;
+    const zLevels = buildStepdowns(edgeTopZ, zTarget, Math.max(op.stepdown, cutDepth));
+    // Climb: CW on outer profile, CCW inside pocket/bore
+    const wantCCW = isOuter ? !op.climbMilling : op.climbMilling;
+
+    for (const rawLoop of paths) {
+      const loop = orientLoop(rawLoop, wantCCW);
+      let prevZ = edgeTopZ;
+      for (const z of zLevels) {
+        cutLoopWithRamp(
+          mb,
+          loop,
+          prevZ,
+          z,
+          Math.max(op.rampAngleDeg, 3),
+          op.feedRate,
+          op.plungeRate,
+          'finish'
+        );
+        prevZ = z;
+      }
+      mb.retractToClearance();
+    }
+  }
+
+  mb.retractToSafe();
+  return { moves: mb.moves, warnings };
+}
+
 export function generateOperationToolpath(
   op: CamOperation,
   tool: ToolDef,
@@ -871,6 +963,9 @@ export function generateOperationToolpath(
       break;
     case 'contour':
       res = generateContour(op, tool, targetFeatures, wcs);
+      break;
+    case 'chamfer':
+      res = generateChamfer(op, tool, targetFeatures, wcs);
       break;
   }
 

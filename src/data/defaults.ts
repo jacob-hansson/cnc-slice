@@ -1,4 +1,22 @@
-import type { MachineProfile, MaterialCutPreset, MaterialDef, StockConfig, ToolDef } from '../types/cam';
+import type {
+  MachineProfile,
+  MaterialCutPreset,
+  MaterialDef,
+  StockConfig,
+  ToolDef,
+  ToolType,
+} from '../types/cam';
+
+export const TOOL_TYPE_LABELS: Record<ToolType, string> = {
+  'flat-endmill': 'Flat Endmill',
+  'ball-endmill': 'Ball Nose',
+  'bull-endmill': 'Bull Nose (Corner R)',
+  chamfer: 'Chamfer / V-Bit',
+  tapered: 'Tapered Endmill',
+  roundover: 'Corner Rounding',
+  'slot-cutter': 'Slot / T-Slot Cutter',
+  drill: 'Twist / Spot Drill',
+};
 
 export const DEFAULT_MACHINES: MachineProfile[] = [
   {
@@ -39,6 +57,7 @@ export const DEFAULT_MATERIALS: MaterialDef[] = [
   {
     id: 'alu-6061',
     name: 'Aluminum 6061 / 5083',
+    category: 'metal',
     color: '#b8c4d0',
     roughness: 0.32,
     metalness: 0.78,
@@ -46,16 +65,42 @@ export const DEFAULT_MATERIALS: MaterialDef[] = [
   {
     id: 'pom-delrin',
     name: 'POM / Delrin',
+    category: 'plastic',
     color: '#e4e4e7',
     roughness: 0.45,
     metalness: 0.05,
   },
   {
+    id: 'hdpe',
+    name: 'HDPE / Acrylic',
+    category: 'plastic',
+    color: '#cbd5e1',
+    roughness: 0.38,
+    metalness: 0.04,
+  },
+  {
     id: 'birch-ply',
     name: 'Birch Plywood',
+    category: 'wood',
     color: '#c9a374',
     roughness: 0.85,
     metalness: 0.0,
+  },
+  {
+    id: 'mdf',
+    name: 'MDF',
+    category: 'wood',
+    color: '#9c7c56',
+    roughness: 0.92,
+    metalness: 0.0,
+  },
+  {
+    id: 'brass-360',
+    name: 'Brass C360',
+    category: 'metal',
+    color: '#d4af37',
+    roughness: 0.28,
+    metalness: 0.85,
   },
 ];
 
@@ -67,8 +112,9 @@ export const DEFAULT_TOOLS: ToolDef[] = [
     diameter: 6.0,
     flutes: 1,
     fluteLength: 22,
+    overallLength: 55,
     shankDiameter: 6.0,
-    notes: 'DLC/uncoated O-flute for aluminum plates & pockets',
+    notes: 'DLC/uncoated O-flute for aluminum plates, pockets & contours',
   },
   {
     id: 'endmill-3.175mm-1f',
@@ -77,22 +123,79 @@ export const DEFAULT_TOOLS: ToolDef[] = [
     diameter: 3.175,
     flutes: 1,
     fluteLength: 17,
+    overallLength: 45,
     shankDiameter: 3.175,
-    notes: 'Small bolt holes & tighter inside corners',
+    notes: 'Small M4–M6 bolt holes & tighter inside corners',
   },
   {
-    id: 'endmill-6mm-3f',
-    name: '6mm 3-Flute ZrN (Alu Finish)',
-    type: 'flat-endmill',
-    diameter: 6.0,
+    id: 'chamfer-8mm-90deg',
+    name: '8mm 90° Chamfer Mill (3F)',
+    type: 'chamfer',
+    diameter: 8.0,
+    tipDiameter: 0.4,
+    includedAngle: 90,
     flutes: 3,
+    fluteLength: 10,
+    overallLength: 55,
+    shankDiameter: 8.0,
+    notes: '45° edge deburring and bearing lead-in chamfers',
+  },
+  {
+    id: 'ball-6mm-2f',
+    name: '6mm 2-Flute Ball Nose',
+    type: 'ball-endmill',
+    diameter: 6.0,
+    cornerRadius: 3.0,
+    flutes: 2,
     fluteLength: 20,
+    overallLength: 55,
     shankDiameter: 6.0,
-    notes: 'Smooth wall finish on bearing pockets',
+    notes: '3D contours & filleted grooves (Wood & Plastic profiles configured)',
+  },
+  {
+    id: 'roundover-r2',
+    name: 'R2.0 Corner Rounding Bit',
+    type: 'roundover',
+    diameter: 10.0,
+    tipDiameter: 6.0,
+    cornerRadius: 2.0,
+    flutes: 2,
+    fluteLength: 8,
+    overallLength: 50,
+    shankDiameter: 6.0,
+    notes: 'Adds smooth R2mm rounded outer edges on plates',
+  },
+  {
+    id: 'slot-12mm-t',
+    name: '12mm × 3mm Slot Cutter',
+    type: 'slot-cutter',
+    diameter: 12.0,
+    neckDiameter: 5.0,
+    cutterHeight: 3.0,
+    flutes: 4,
+    fluteLength: 16,
+    overallLength: 55,
+    shankDiameter: 6.0,
+    notes: 'Internal keyways, O-ring grooves & T-slots',
   },
 ];
 
 export const DEFAULT_PRESETS: MaterialCutPreset[] = [
+  // 6mm 1-Flute — Aluminum 6061
+  {
+    id: 'alu-6mm-facing',
+    materialId: 'alu-6061',
+    toolId: 'endmill-6mm-1f',
+    operation: 'facing',
+    rpm: 18000,
+    feedRate: 1200,
+    plungeRate: 350,
+    rampAngleDeg: 3.0,
+    stepdown: 0.3,
+    stepoverPct: 60,
+    finishingAllowance: 0,
+    climbMilling: true,
+  },
   {
     id: 'alu-6mm-pocket',
     materialId: 'alu-6061',
@@ -105,6 +208,20 @@ export const DEFAULT_PRESETS: MaterialCutPreset[] = [
     stepdown: 0.6,
     stepoverPct: 35,
     finishingAllowance: 0.15,
+    climbMilling: true,
+  },
+  {
+    id: 'alu-6mm-bore',
+    materialId: 'alu-6061',
+    toolId: 'endmill-6mm-1f',
+    operation: 'bore',
+    rpm: 18000,
+    feedRate: 950,
+    plungeRate: 280,
+    rampAngleDeg: 2.0,
+    stepdown: 0.55,
+    stepoverPct: 35,
+    finishingAllowance: 0.12,
     climbMilling: true,
   },
   {
@@ -121,20 +238,52 @@ export const DEFAULT_PRESETS: MaterialCutPreset[] = [
     finishingAllowance: 0.1,
     climbMilling: true,
   },
+  // 6mm 1-Flute — Birch Plywood
   {
-    id: 'alu-6mm-facing',
-    materialId: 'alu-6061',
+    id: 'ply-6mm-contour',
+    materialId: 'birch-ply',
     toolId: 'endmill-6mm-1f',
-    operation: 'facing',
+    operation: 'contour',
     rpm: 18000,
-    feedRate: 1200,
-    plungeRate: 350,
-    rampAngleDeg: 3.0,
-    stepdown: 0.3,
-    stepoverPct: 60,
-    finishingAllowance: 0,
+    feedRate: 2200,
+    plungeRate: 600,
+    rampAngleDeg: 5.0,
+    stepdown: 3.0,
+    stepoverPct: 45,
+    finishingAllowance: 0.15,
     climbMilling: true,
   },
+  {
+    id: 'ply-6mm-pocket',
+    materialId: 'birch-ply',
+    toolId: 'endmill-6mm-1f',
+    operation: 'pocket',
+    rpm: 18000,
+    feedRate: 2400,
+    plungeRate: 600,
+    rampAngleDeg: 5.0,
+    stepdown: 3.0,
+    stepoverPct: 50,
+    finishingAllowance: 0.15,
+    climbMilling: true,
+  },
+  // 6mm 1-Flute — POM / Delrin
+  {
+    id: 'pom-6mm-contour',
+    materialId: 'pom-delrin',
+    toolId: 'endmill-6mm-1f',
+    operation: 'contour',
+    rpm: 16000,
+    feedRate: 1500,
+    plungeRate: 400,
+    rampAngleDeg: 3.0,
+    stepdown: 1.5,
+    stepoverPct: 40,
+    finishingAllowance: 0.1,
+    climbMilling: true,
+  },
+
+  // 3.175mm 1-Flute — Aluminum 6061
   {
     id: 'alu-3mm-bore',
     materialId: 'alu-6061',
@@ -146,6 +295,66 @@ export const DEFAULT_PRESETS: MaterialCutPreset[] = [
     rampAngleDeg: 1.8,
     stepdown: 0.35,
     stepoverPct: 30,
+    finishingAllowance: 0.1,
+    climbMilling: true,
+  },
+  {
+    id: 'alu-3mm-contour',
+    materialId: 'alu-6061',
+    toolId: 'endmill-3.175mm-1f',
+    operation: 'contour',
+    rpm: 20000,
+    feedRate: 650,
+    plungeRate: 180,
+    rampAngleDeg: 1.8,
+    stepdown: 0.35,
+    stepoverPct: 35,
+    finishingAllowance: 0.08,
+    climbMilling: true,
+  },
+
+  // 8mm 90° Chamfer Mill — Aluminum 6061 & Plywood
+  {
+    id: 'alu-chamfer-8mm',
+    materialId: 'alu-6061',
+    toolId: 'chamfer-8mm-90deg',
+    operation: 'chamfer',
+    rpm: 16000,
+    feedRate: 900,
+    plungeRate: 250,
+    rampAngleDeg: 5.0,
+    stepdown: 1.5,
+    stepoverPct: 40,
+    finishingAllowance: 0,
+    climbMilling: true,
+  },
+  {
+    id: 'ply-chamfer-8mm',
+    materialId: 'birch-ply',
+    toolId: 'chamfer-8mm-90deg',
+    operation: 'chamfer',
+    rpm: 18000,
+    feedRate: 1800,
+    plungeRate: 500,
+    rampAngleDeg: 8.0,
+    stepdown: 2.5,
+    stepoverPct: 40,
+    finishingAllowance: 0,
+    climbMilling: true,
+  },
+
+  // 6mm Ball Nose — Birch Plywood only (intentionally NO Aluminum profile to demonstrate Bambu-style warning!)
+  {
+    id: 'ply-ball-6mm',
+    materialId: 'birch-ply',
+    toolId: 'ball-6mm-2f',
+    operation: 'pocket',
+    rpm: 18000,
+    feedRate: 1800,
+    plungeRate: 500,
+    rampAngleDeg: 4.0,
+    stepdown: 2.0,
+    stepoverPct: 25,
     finishingAllowance: 0.1,
     climbMilling: true,
   },
@@ -164,3 +373,100 @@ export const DEFAULT_STOCK: StockConfig = {
   zOrigin: 'stock-top',
   materialId: 'alu-6061',
 };
+
+export function createBlankTool(type: ToolType): Omit<ToolDef, 'id'> {
+  switch (type) {
+    case 'flat-endmill':
+      return {
+        name: 'New Flat Endmill',
+        type,
+        diameter: 6.0,
+        flutes: 2,
+        fluteLength: 20,
+        overallLength: 55,
+        shankDiameter: 6.0,
+      };
+    case 'ball-endmill':
+      return {
+        name: 'New Ball Nose Endmill',
+        type,
+        diameter: 6.0,
+        cornerRadius: 3.0,
+        flutes: 2,
+        fluteLength: 20,
+        overallLength: 55,
+        shankDiameter: 6.0,
+      };
+    case 'bull-endmill':
+      return {
+        name: 'New Bull Nose (R0.5)',
+        type,
+        diameter: 6.0,
+        cornerRadius: 0.5,
+        flutes: 3,
+        fluteLength: 20,
+        overallLength: 55,
+        shankDiameter: 6.0,
+      };
+    case 'chamfer':
+      return {
+        name: 'New 90° Chamfer Mill',
+        type,
+        diameter: 8.0,
+        tipDiameter: 0.4,
+        includedAngle: 90,
+        flutes: 3,
+        fluteLength: 10,
+        overallLength: 55,
+        shankDiameter: 8.0,
+      };
+    case 'tapered':
+      return {
+        name: 'New Tapered Ball Endmill',
+        type,
+        diameter: 6.0,
+        tipDiameter: 1.5,
+        cornerRadius: 0.75,
+        taperAngle: 5.4,
+        flutes: 2,
+        fluteLength: 24,
+        overallLength: 60,
+        shankDiameter: 6.0,
+      };
+    case 'roundover':
+      return {
+        name: 'New R2.0 Roundover Bit',
+        type,
+        diameter: 10.0,
+        tipDiameter: 6.0,
+        cornerRadius: 2.0,
+        flutes: 2,
+        fluteLength: 8,
+        overallLength: 50,
+        shankDiameter: 6.0,
+      };
+    case 'slot-cutter':
+      return {
+        name: 'New Slot / T-Slot Cutter',
+        type,
+        diameter: 12.0,
+        neckDiameter: 5.0,
+        cutterHeight: 3.0,
+        flutes: 4,
+        fluteLength: 16,
+        overallLength: 55,
+        shankDiameter: 6.0,
+      };
+    case 'drill':
+      return {
+        name: 'New Twist Drill (118°)',
+        type,
+        diameter: 5.0,
+        includedAngle: 118,
+        flutes: 2,
+        fluteLength: 35,
+        overallLength: 70,
+        shankDiameter: 5.0,
+      };
+  }
+}

@@ -17,9 +17,8 @@ import {
 } from '../store/useCncStore';
 import { loadCadFile } from '../geometry/loaders';
 import type { XYOriginMode } from '../types/cam';
-import { ToolLibraryPanel } from './ToolLibraryPanel';
 
-type SidebarTab = 'setup' | 'machine' | 'tools';
+type SidebarTab = 'setup' | 'machine';
 
 export function SidebarLeft() {
   const [tab, setTab] = useState<SidebarTab>('setup');
@@ -43,6 +42,7 @@ export function SidebarLeft() {
   const setLoading = useCncStore((s) => s.setLoading);
   const setError = useCncStore((s) => s.setError);
   const errorMessage = useCncStore((s) => s.errorMessage);
+  const setActiveWorkspace = useCncStore((s) => s.setActiveWorkspace);
 
   const machine = machines.find((m) => m.id === activeMachineId) ?? machines[0];
   const stockDims = getEffectiveStockDims(stock, part, placement);
@@ -77,7 +77,7 @@ export function SidebarLeft() {
   return (
     <aside className="w-[310px] shrink-0 border-r border-zinc-800/90 bg-zinc-950 flex flex-col h-full">
       {/* Tabs */}
-      <div className="grid grid-cols-3 border-b border-zinc-800/90 p-1.5 gap-1 bg-zinc-900/50">
+      <div className="grid grid-cols-2 border-b border-zinc-800/90 p-1.5 gap-1 bg-zinc-900/50">
         <TabButton
           active={tab === 'setup'}
           onClick={() => setTab('setup')}
@@ -89,12 +89,6 @@ export function SidebarLeft() {
           onClick={() => setTab('machine')}
           icon={<Settings2 className="w-3.5 h-3.5" />}
           label="Machine"
-        />
-        <TabButton
-          active={tab === 'tools'}
-          onClick={() => setTab('tools')}
-          icon={<Wrench className="w-3.5 h-3.5" />}
-          label="Tools"
         />
       </div>
 
@@ -160,7 +154,16 @@ export function SidebarLeft() {
             <Section title="Stock & Probe Z0">
               <div className="space-y-2.5">
                 <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">Material</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] text-zinc-400">Stock Material</label>
+                    <button
+                      onClick={() => setActiveWorkspace('tools')}
+                      className="inline-flex items-center gap-1 text-[10px] text-sky-400 hover:text-sky-300 cursor-pointer"
+                    >
+                      <Wrench className="w-2.5 h-2.5" />
+                      Tool Profiles →
+                    </button>
+                  </div>
                   <select
                     value={stock.materialId}
                     onChange={(e) => updateStock({ materialId: e.target.value })}
@@ -587,8 +590,6 @@ export function SidebarLeft() {
             </div>
           </Section>
         )}
-
-        {tab === 'tools' && <ToolLibraryPanel />}
       </div>
     </aside>
   );

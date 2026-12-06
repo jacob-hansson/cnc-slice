@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import {
+  createBlankTool,
   DEFAULT_MACHINES,
   DEFAULT_MATERIALS,
   DEFAULT_PRESETS,
@@ -8,7 +9,11 @@ import {
 } from '../data/defaults';
 import { createSampleMobulaPlate } from '../geometry/samplePlate';
 import { extractFeaturesFromPart } from '../cam/meshSlicer';
-import { buildAutoSliceOperations, resolveCutPreset } from '../cam/autoSlice';
+import {
+  buildAutoSliceOperations,
+  getToolMaterialStatus,
+  resolveCutPreset,
+} from '../cam/autoSlice';
 import {
   computeWcsTransform,
   generateOperationToolpath,
@@ -26,37 +31,62 @@ import type {
   SliceResult,
   StockConfig,
   ToolDef,
+  ToolType,
 } from '../types/cam';
 
 export type CameraPreset = 'iso' | 'top' | 'front' | 'right' | 'stock';
+export type WorkspaceTab = 'slicer' | 'tools';
+export type ToolEditorSubTab = 'geometry' | 'materials';
 
-const STORAGE_KEY = 'cnc-slice-user-library-v1';
+const STORAGE_KEY = 'cnc-slice-user-library-v2';
 
 function loadSavedLibrary(): {
   tools: ToolDef[];
+  materials: MaterialDef[];
   presets: MaterialCutPreset[];
 } {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { tools: DEFAULT_TOOLS, presets: DEFAULT_PRESETS };
+    if (!raw) {
+      return {
+        tools: DEFAULT_TOOLS,
+        materials: DEFAULT_MATERIALS,
+        presets: DEFAULT_PRESETS,
+      };
+    }
     const parsed = JSON.parse(raw);
     return {
-      tools: Array.isArray(parsed.tools) && parsed.tools.length > 0 ? parsed.tools : DEFAULT_TOOLS,
+      tools:
+        Array.isArray(parsed.tools) && parsed.tools.length > 0
+          ? parsed.tools
+          : DEFAULT_TOOLS,
+      materials:
+        Array.isArray(parsed.materials) && parsed.materials.length > 0
+          ? parsed.materials
+          : DEFAULT_MATERIALS,
       presets:
         Array.isArray(parsed.presets) && parsed.presets.length > 0
           ? parsed.presets
           : DEFAULT_PRESETS,
     };
   } catch {
-    return { tools: DEFAULT_TOOLS, presets: DEFAULT_PRESETS };
+    return {
+      tools: DEFAULT_TOOLS,
+      materials: DEFAULT_MATERIALS,
+      presets: DEFAULT_PRESETS,
+    };
   }
 }
 
-function saveLibrary(tools: ToolDef[], presets: MaterialCutPreset[]) {
+function saveLibrary(
+  tools: ToolDef[],
+  materials: MaterialDef[],
+  presets: MaterialCutPreset[]
+) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ tools, presets }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ tools, materials, presets }));
   } catch {
-    // ignore storage quota issues
+    // ignore quota errors
   }
 }
 
@@ -117,6 +147,7 @@ function computeSlice(state: {
   activeMachineId: string;
   materials: MaterialDef[];
   tools: ToolDef[];
+  presets: MaterialCutPreset[];
   part: LoadedPart | null;
   placement: PartPlacement;
   stock: StockConfig;
@@ -141,7 +172,21 @@ function computeSlice(state: {
   const enabledOps = state.operations.filter((op) => op.enabled);
   const toolpaths = enabledOps.map((op) => {
     const tool = state.tools.find((t) => t.id === op.toolId) ?? state.tools[0];
-    return generateOperationToolpath(op, tool, state.features, wcs, partSize[2]);
+    const tp = generateOperationToolpath(op, tool, state.features, wcs, partSize[2]);
+
+    // Check Bambu-style missing Tool × Material profile warning
+    const matStatus = getToolMaterialStatus(
+      state.presets,
+      tool.id,
+      state.stock.materialId,
+      op.type
+    );
+    if (!matStatus.hasMaterialProfile) {
+      tp.warnings.unshift(
+        `"${tool.name}" has no ${material.name} profile — using conservative fallback speeds.`
+      );
+    }
+    return tp;
   });
 
   const warnings = toolpaths.flatMap((t) => t.warnings);
@@ -169,6 +214,11 @@ function computeSlice(state: {
 }
 
 export interface CncState {
+  activeWorkspace: WorkspaceTab;
+  toolEditorToolId: string;
+  toolEditorSubTab: ToolEditorSubTab;
+  toolEditorMaterialId: string;
+
   machines: MachineProfile[];
   activeMachineId: string;
   materials: MaterialDef[];
@@ -184,24 +234,37 @@ export interface CncState {
   operations: CamOperation[];
   primaryToolId: string;
   detailToolId: string | null;
+  chamferToolId: string | null;
   sliceResult: SliceResult | null;
-  sliceDirty: boolean;
   selectedOpId: string | null;
 
   // Viewport & Simulator UI
   showBed: boolean;
   showStock: boolean;
+  showPartModel: boolean;
+  showStockSim: boolean;
+  simColorByOp: boolean;
+  simHighRes: boolean;
   showWireframe: boolean;
   showZLevels: boolean;
   showToolpaths: boolean;
   showRapids: boolean;
   showGcodeModal: boolean;
-  simProgress: number; // 0..1
+  simProgress: number;
   simPlaying: boolean;
   simSpeed: number;
   cameraCommand: { preset: CameraPreset; seq: number };
   loadingMessage: string | null;
   errorMessage: string | null;
+
+  // Actions — Navigation
+  setActiveWorkspace: (tab: WorkspaceTab) => void;
+  setToolEditorState: (patch: {
+    toolId?: string;
+    subTab?: ToolEditorSubTab;
+    materialId?: string;
+  }) => void;
+  openToolMaterialConfig: (toolId: string, materialId: string) => void;
 
   // Actions — Setup
   setActiveMachine: (id: string) => void;
@@ -217,6 +280,10 @@ export interface CncState {
     key:
       | 'showBed'
       | 'showStock'
+      | 'showPartModel'
+      | 'showStockSim'
+      | 'simColorByOp'
+      | 'simHighRes'
       | 'showWireframe'
       | 'showZLevels'
       | 'showToolpaths'
@@ -228,8 +295,8 @@ export interface CncState {
   // Actions — CAM & Auto-Slice
   setPrimaryToolId: (id: string) => void;
   setDetailToolId: (id: string | null) => void;
+  setChamferToolId: (id: string | null) => void;
   runAutoSlice: () => void;
-  resliceCurrentOps: () => void;
   addOperation: (type: OperationType) => void;
   updateOperation: (id: string, patch: Partial<CamOperation>) => void;
   applyPresetToOperation: (opId: string, toolId: string) => void;
@@ -237,11 +304,15 @@ export interface CncState {
   moveOperation: (id: string, dir: -1 | 1) => void;
   setSelectedOpId: (id: string | null) => void;
 
-  // Actions — Tool & Preset Library
-  addTool: (tool: Omit<ToolDef, 'id'>) => void;
+  // Actions — Tool, Material & Preset Library
+  createTool: (type: ToolType) => string;
+  duplicateTool: (id: string) => string | null;
   updateTool: (id: string, patch: Partial<ToolDef>) => void;
   deleteTool: (id: string) => void;
+  addMaterial: (mat: Omit<MaterialDef, 'id'>) => string;
   upsertPreset: (preset: MaterialCutPreset) => void;
+  enableMaterialProfileForTool: (toolId: string, materialId: string) => void;
+  removeMaterialProfileForTool: (toolId: string, materialId: string) => void;
   deletePreset: (id: string) => void;
   resetLibraryDefaults: () => void;
 
@@ -251,7 +322,7 @@ export interface CncState {
   setSimSpeed: (speed: number) => void;
 }
 
-// Bootstrap with Sample Mobula Plate already sliced!
+// Bootstrap with Sample Mobula Plate already sliced (including 90° Chamfer!)
 const savedLib = loadSavedLibrary();
 const initialSample = createSampleMobulaPlate();
 const initialPlacement: PartPlacement = {
@@ -268,9 +339,14 @@ const initialStock: StockConfig = {
   thickness: Math.ceil(initialSample.size[2] + 0.5),
 };
 const initialExtracted = extractFeaturesFromPart(initialSample, initialPlacement);
-const initialPrimaryTool = savedLib.tools[0]?.id ?? DEFAULT_TOOLS[0].id;
+const initialPrimaryTool =
+  savedLib.tools.find((t) => t.type === 'flat-endmill' && t.diameter >= 5)?.id ??
+  savedLib.tools[0].id;
 const initialDetailTool =
-  savedLib.tools.find((t) => t.diameter <= 3.5)?.id ?? null;
+  savedLib.tools.find((t) => t.type === 'flat-endmill' && t.diameter <= 3.5)?.id ?? null;
+const initialChamferTool =
+  savedLib.tools.find((t) => t.type === 'chamfer')?.id ?? null;
+
 const initialOps = buildAutoSliceOperations({
   features: initialExtracted.features,
   stock: initialStock,
@@ -278,12 +354,14 @@ const initialOps = buildAutoSliceOperations({
   presets: savedLib.presets,
   primaryToolId: initialPrimaryTool,
   detailToolId: initialDetailTool,
+  chamferToolId: initialChamferTool,
 });
 const initialSlice = computeSlice({
   machines: DEFAULT_MACHINES,
   activeMachineId: DEFAULT_MACHINES[0].id,
-  materials: DEFAULT_MATERIALS,
+  materials: savedLib.materials,
   tools: savedLib.tools,
+  presets: savedLib.presets,
   part: initialSample,
   placement: initialPlacement,
   stock: initialStock,
@@ -292,9 +370,14 @@ const initialSlice = computeSlice({
 });
 
 export const useCncStore = create<CncState>((set, get) => ({
+  activeWorkspace: 'slicer',
+  toolEditorToolId: initialPrimaryTool,
+  toolEditorSubTab: 'geometry',
+  toolEditorMaterialId: initialStock.materialId,
+
   machines: DEFAULT_MACHINES,
   activeMachineId: DEFAULT_MACHINES[0].id,
-  materials: DEFAULT_MATERIALS,
+  materials: savedLib.materials,
   tools: savedLib.tools,
   presets: savedLib.presets,
 
@@ -306,12 +389,16 @@ export const useCncStore = create<CncState>((set, get) => ({
   operations: initialOps,
   primaryToolId: initialPrimaryTool,
   detailToolId: initialDetailTool,
+  chamferToolId: initialChamferTool,
   sliceResult: initialSlice,
-  sliceDirty: false,
   selectedOpId: null,
 
   showBed: true,
   showStock: true,
+  showPartModel: true,
+  showStockSim: false,
+  simColorByOp: true,
+  simHighRes: false,
   showWireframe: false,
   showZLevels: false,
   showToolpaths: true,
@@ -324,15 +411,28 @@ export const useCncStore = create<CncState>((set, get) => ({
   loadingMessage: null,
   errorMessage: null,
 
-  setActiveMachine: (id) =>
-    set((state) => {
-      const next = { ...state, activeMachineId: id };
-      return {
-        activeMachineId: id,
-        sliceResult: computeSlice(next),
-        sliceDirty: false,
-      };
+  setActiveWorkspace: (tab) => set({ activeWorkspace: tab }),
+
+  setToolEditorState: (patch) =>
+    set((state) => ({
+      toolEditorToolId: patch.toolId ?? state.toolEditorToolId,
+      toolEditorSubTab: patch.subTab ?? state.toolEditorSubTab,
+      toolEditorMaterialId: patch.materialId ?? state.toolEditorMaterialId,
+    })),
+
+  openToolMaterialConfig: (toolId, materialId) =>
+    set({
+      activeWorkspace: 'tools',
+      toolEditorToolId: toolId,
+      toolEditorSubTab: 'materials',
+      toolEditorMaterialId: materialId,
     }),
+
+  setActiveMachine: (id) =>
+    set((state) => ({
+      activeMachineId: id,
+      sliceResult: computeSlice({ ...state, activeMachineId: id }),
+    })),
 
   updateActiveMachine: (patch) =>
     set((state) => {
@@ -342,17 +442,39 @@ export const useCncStore = create<CncState>((set, get) => ({
       return {
         machines,
         sliceResult: computeSlice({ ...state, machines }),
-        sliceDirty: false,
       };
     }),
 
   updateStock: (patch) =>
     set((state) => {
       const stock = { ...state.stock, ...patch };
+      // If material changed, auto-refresh speeds of all operations from the matching Tool × Material profiles!
+      let operations = state.operations;
+      if (patch.materialId && patch.materialId !== state.stock.materialId) {
+        operations = state.operations.map((op) => {
+          const tool = state.tools.find((t) => t.id === op.toolId);
+          if (!tool) return op;
+          const recipe = resolveCutPreset(state.presets, stock.materialId, tool, op.type);
+          return {
+            ...op,
+            rpm: recipe.rpm,
+            feedRate: recipe.feedRate,
+            plungeRate: recipe.plungeRate,
+            rampAngleDeg: recipe.rampAngleDeg,
+            stepdown: recipe.stepdown,
+            stepoverPct: recipe.stepoverPct,
+            finishingAllowance:
+              op.type === 'facing' || op.type === 'chamfer'
+                ? 0
+                : recipe.finishingAllowance,
+            climbMilling: recipe.climbMilling,
+          };
+        });
+      }
       return {
         stock,
-        sliceResult: computeSlice({ ...state, stock }),
-        sliceDirty: false,
+        operations,
+        sliceResult: computeSlice({ ...state, stock, operations }),
       };
     }),
 
@@ -373,14 +495,18 @@ export const useCncStore = create<CncState>((set, get) => ({
           presets: state.presets,
           primaryToolId: state.primaryToolId,
           detailToolId: state.detailToolId,
+          chamferToolId: state.chamferToolId,
         });
-        const next = { ...state, placement, features: extracted.features, operations: ops };
         return {
           placement,
           features: extracted.features,
           operations: ops,
-          sliceResult: computeSlice(next),
-          sliceDirty: false,
+          sliceResult: computeSlice({
+            ...state,
+            placement,
+            features: extracted.features,
+            operations: ops,
+          }),
           simProgress: 1,
           simPlaying: false,
         };
@@ -389,7 +515,6 @@ export const useCncStore = create<CncState>((set, get) => ({
       return {
         placement,
         sliceResult: computeSlice({ ...state, placement }),
-        sliceDirty: false,
       };
     }),
 
@@ -423,23 +548,22 @@ export const useCncStore = create<CncState>((set, get) => ({
         presets: state.presets,
         primaryToolId: state.primaryToolId,
         detailToolId: state.detailToolId,
+        chamferToolId: state.chamferToolId,
       });
-      const nextState = {
-        ...state,
-        part,
-        placement: nextPlacement,
-        stock: nextStock,
-        features: extracted.features,
-        operations: ops,
-      };
       return {
         part,
         placement: nextPlacement,
         stock: nextStock,
         features: extracted.features,
         operations: ops,
-        sliceResult: computeSlice(nextState),
-        sliceDirty: false,
+        sliceResult: computeSlice({
+          ...state,
+          part,
+          placement: nextPlacement,
+          stock: nextStock,
+          features: extracted.features,
+          operations: ops,
+        }),
         selectedOpId: null,
         simProgress: 1,
         simPlaying: false,
@@ -450,14 +574,24 @@ export const useCncStore = create<CncState>((set, get) => ({
     }),
 
   loadSamplePart: () => {
-    const sample = createSampleMobulaPlate();
-    get().setPart(sample);
+    get().setPart(createSampleMobulaPlate());
   },
 
   setLoading: (msg) => set({ loadingMessage: msg }),
   setError: (msg) => set({ errorMessage: msg }),
 
-  toggleDisplay: (key) => set((state) => ({ [key]: !state[key] })),
+  toggleDisplay: (key) =>
+    set((state) => {
+      const nextVal = !state[key];
+      // UX polish: when enabling Stock Sim, automatically hide solid CAD PartModel so you see the carved billet cleanly (user can toggle PartModel back on to inspect overlay!)
+      if (key === 'showStockSim' && nextVal) {
+        return { showStockSim: true, showPartModel: false };
+      }
+      if (key === 'showStockSim' && !nextVal) {
+        return { showStockSim: false, showPartModel: true };
+      }
+      return { [key]: nextVal };
+    }),
 
   triggerCamera: (preset) =>
     set((state) => ({
@@ -468,6 +602,7 @@ export const useCncStore = create<CncState>((set, get) => ({
 
   setPrimaryToolId: (id) => set({ primaryToolId: id }),
   setDetailToolId: (id) => set({ detailToolId: id }),
+  setChamferToolId: (id) => set({ chamferToolId: id }),
 
   runAutoSlice: () =>
     set((state) => {
@@ -480,35 +615,34 @@ export const useCncStore = create<CncState>((set, get) => ({
         presets: state.presets,
         primaryToolId: state.primaryToolId,
         detailToolId: state.detailToolId,
+        chamferToolId: state.chamferToolId,
       });
-      const next = { ...state, features: extracted.features, operations: ops };
       return {
         features: extracted.features,
         operations: ops,
-        sliceResult: computeSlice(next),
-        sliceDirty: false,
+        sliceResult: computeSlice({
+          ...state,
+          features: extracted.features,
+          operations: ops,
+        }),
         showToolpaths: true,
         simProgress: 1,
         simPlaying: false,
       };
     }),
 
-  resliceCurrentOps: () =>
-    set((state) => ({
-      sliceResult: computeSlice(state),
-      sliceDirty: false,
-      simProgress: 1,
-      simPlaying: false,
-    })),
-
   addOperation: (type) =>
     set((state) => {
-      const tool =
-        state.tools.find((t) => t.id === state.primaryToolId) ?? state.tools[0];
+      const preferredTool =
+        type === 'chamfer'
+          ? state.tools.find((t) => t.type === 'chamfer' || t.type === 'roundover') ??
+            state.tools[0]
+          : state.tools.find((t) => t.id === state.primaryToolId) ?? state.tools[0];
+
       const recipe = resolveCutPreset(
         state.presets,
         state.stock.materialId,
-        tool,
+        preferredTool,
         type
       );
 
@@ -525,6 +659,11 @@ export const useCncStore = create<CncState>((set, get) => ({
         featureIds = state.features
           .filter((f) => f.kind === 'outer-contour')
           .map((f) => f.id);
+      } else if (type === 'chamfer') {
+        const maxTopZ = Math.max(...state.features.map((f) => f.topZ), 0);
+        featureIds = state.features
+          .filter((f) => Math.abs(f.topZ - maxTopZ) < 0.25)
+          .map((f) => f.id);
       }
 
       const labels: Record<OperationType, string> = {
@@ -532,6 +671,7 @@ export const useCncStore = create<CncState>((set, get) => ({
         pocket: '2D Pocket',
         bore: 'Helical Bore',
         contour: 'Outer Contour',
+        chamfer: 'Edge Chamfer',
       };
 
       const newOp: CamOperation = {
@@ -539,7 +679,7 @@ export const useCncStore = create<CncState>((set, get) => ({
         name: labels[type],
         type,
         enabled: true,
-        toolId: tool.id,
+        toolId: preferredTool.id,
         featureIds,
         rpm: recipe.rpm,
         feedRate: recipe.feedRate,
@@ -547,13 +687,16 @@ export const useCncStore = create<CncState>((set, get) => ({
         rampAngleDeg: recipe.rampAngleDeg,
         stepdown: recipe.stepdown,
         stepoverPct: recipe.stepoverPct,
-        finishingAllowance: type === 'facing' ? 0 : recipe.finishingAllowance,
+        finishingAllowance:
+          type === 'facing' || type === 'chamfer' ? 0 : recipe.finishingAllowance,
         climbMilling: recipe.climbMilling,
         throughCutExtra: 0.2,
         tabsEnabled: type === 'contour',
         tabCount: 4,
         tabWidth: 8,
         tabHeight: 2.5,
+        chamferWidth: 1.2,
+        chamferTipOffset: 0.5,
       };
 
       const operations = [...state.operations, newOp];
@@ -561,7 +704,6 @@ export const useCncStore = create<CncState>((set, get) => ({
         operations,
         selectedOpId: newOp.id,
         sliceResult: computeSlice({ ...state, operations }),
-        sliceDirty: false,
       };
     }),
 
@@ -573,7 +715,6 @@ export const useCncStore = create<CncState>((set, get) => ({
       return {
         operations,
         sliceResult: computeSlice({ ...state, operations }),
-        sliceDirty: false,
       };
     }),
 
@@ -598,14 +739,16 @@ export const useCncStore = create<CncState>((set, get) => ({
           rampAngleDeg: recipe.rampAngleDeg,
           stepdown: recipe.stepdown,
           stepoverPct: recipe.stepoverPct,
-          finishingAllowance: op.type === 'facing' ? 0 : recipe.finishingAllowance,
+          finishingAllowance:
+            op.type === 'facing' || op.type === 'chamfer'
+              ? 0
+              : recipe.finishingAllowance,
           climbMilling: recipe.climbMilling,
         };
       });
       return {
         operations,
         sliceResult: computeSlice({ ...state, operations }),
-        sliceDirty: false,
       };
     }),
 
@@ -616,7 +759,6 @@ export const useCncStore = create<CncState>((set, get) => ({
         operations,
         selectedOpId: state.selectedOpId === id ? null : state.selectedOpId,
         sliceResult: computeSlice({ ...state, operations }),
-        sliceDirty: false,
       };
     }),
 
@@ -631,24 +773,51 @@ export const useCncStore = create<CncState>((set, get) => ({
       return {
         operations,
         sliceResult: computeSlice({ ...state, operations }),
-        sliceDirty: false,
       };
     }),
 
   setSelectedOpId: (id) => set({ selectedOpId: id }),
 
-  addTool: (toolData) =>
+  createTool: (type) => {
+    const id = `tool-${Date.now()}`;
+    const blank = createBlankTool(type);
+    const newTool: ToolDef = { ...blank, id };
     set((state) => {
-      const newTool: ToolDef = { ...toolData, id: `tool-${Date.now()}` };
       const tools = [...state.tools, newTool];
-      saveLibrary(tools, state.presets);
-      return { tools };
-    }),
+      saveLibrary(tools, state.materials, state.presets);
+      return {
+        tools,
+        toolEditorToolId: id,
+        toolEditorSubTab: 'geometry',
+      };
+    });
+    return id;
+  },
+
+  duplicateTool: (id) => {
+    const state = get();
+    const src = state.tools.find((t) => t.id === id);
+    if (!src) return null;
+    const newId = `tool-${Date.now()}`;
+    const copy: ToolDef = { ...src, id: newId, name: `${src.name} (Copy)` };
+    const clonedPresets = state.presets
+      .filter((p) => p.toolId === id)
+      .map((p, idx) => ({
+        ...p,
+        id: `preset-${Date.now()}-${idx}`,
+        toolId: newId,
+      }));
+    const tools = [...state.tools, copy];
+    const presets = [...state.presets, ...clonedPresets];
+    saveLibrary(tools, state.materials, presets);
+    set({ tools, presets, toolEditorToolId: newId });
+    return newId;
+  },
 
   updateTool: (id, patch) =>
     set((state) => {
       const tools = state.tools.map((t) => (t.id === id ? { ...t, ...patch } : t));
-      saveLibrary(tools, state.presets);
+      saveLibrary(tools, state.materials, state.presets);
       return {
         tools,
         sliceResult: computeSlice({ ...state, tools }),
@@ -659,13 +828,34 @@ export const useCncStore = create<CncState>((set, get) => ({
     set((state) => {
       if (state.tools.length <= 1) return {};
       const tools = state.tools.filter((t) => t.id !== id);
-      saveLibrary(tools, state.presets);
+      const presets = state.presets.filter((p) => p.toolId !== id);
+      saveLibrary(tools, state.materials, presets);
+      const fallbackId = tools[0].id;
+      const operations = state.operations.map((op) =>
+        op.toolId === id ? { ...op, toolId: fallbackId } : op
+      );
       return {
         tools,
-        primaryToolId: state.primaryToolId === id ? tools[0].id : state.primaryToolId,
+        presets,
+        operations,
+        toolEditorToolId: state.toolEditorToolId === id ? fallbackId : state.toolEditorToolId,
+        primaryToolId: state.primaryToolId === id ? fallbackId : state.primaryToolId,
         detailToolId: state.detailToolId === id ? null : state.detailToolId,
+        chamferToolId: state.chamferToolId === id ? null : state.chamferToolId,
+        sliceResult: computeSlice({ ...state, tools, presets, operations }),
       };
     }),
+
+  addMaterial: (matData) => {
+    const id = `mat-${Date.now()}`;
+    const newMat: MaterialDef = { ...matData, id };
+    set((state) => {
+      const materials = [...state.materials, newMat];
+      saveLibrary(state.tools, materials, state.presets);
+      return { materials, toolEditorMaterialId: id };
+    });
+    return id;
+  },
 
   upsertPreset: (preset) =>
     set((state) => {
@@ -673,25 +863,94 @@ export const useCncStore = create<CncState>((set, get) => ({
       const presets = exists
         ? state.presets.map((p) => (p.id === preset.id ? preset : p))
         : [...state.presets, preset];
-      saveLibrary(state.tools, presets);
-      return { presets };
+      saveLibrary(state.tools, state.materials, presets);
+      return {
+        presets,
+        sliceResult: computeSlice({ ...state, presets }),
+      };
+    }),
+
+  enableMaterialProfileForTool: (toolId, materialId) =>
+    set((state) => {
+      const tool = state.tools.find((t) => t.id === toolId);
+      if (!tool) return {};
+      const alreadyHas = state.presets.some(
+        (p) => p.toolId === toolId && p.materialId === materialId
+      );
+      if (alreadyHas) return {};
+
+      const defaultOps: OperationType[] =
+        tool.type === 'chamfer' || tool.type === 'roundover'
+          ? ['chamfer']
+          : tool.type === 'drill'
+          ? ['bore']
+          : ['contour', 'pocket', 'bore', 'facing'];
+
+      const added: MaterialCutPreset[] = defaultOps.map((op, i) => {
+        const fb = resolveCutPreset([], materialId, tool, op);
+        return {
+          id: `preset-${Date.now()}-${i}`,
+          materialId,
+          toolId,
+          operation: op,
+          rpm: fb.rpm,
+          feedRate: fb.feedRate,
+          plungeRate: fb.plungeRate,
+          rampAngleDeg: fb.rampAngleDeg,
+          stepdown: fb.stepdown,
+          stepoverPct: fb.stepoverPct,
+          finishingAllowance: fb.finishingAllowance,
+          climbMilling: fb.climbMilling,
+        };
+      });
+
+      const presets = [...state.presets, ...added];
+      saveLibrary(state.tools, state.materials, presets);
+      return {
+        presets,
+        sliceResult: computeSlice({ ...state, presets }),
+      };
+    }),
+
+  removeMaterialProfileForTool: (toolId, materialId) =>
+    set((state) => {
+      const presets = state.presets.filter(
+        (p) => !(p.toolId === toolId && p.materialId === materialId)
+      );
+      saveLibrary(state.tools, state.materials, presets);
+      return {
+        presets,
+        sliceResult: computeSlice({ ...state, presets }),
+      };
     }),
 
   deletePreset: (id) =>
     set((state) => {
       const presets = state.presets.filter((p) => p.id !== id);
-      saveLibrary(state.tools, presets);
-      return { presets };
+      saveLibrary(state.tools, state.materials, presets);
+      return {
+        presets,
+        sliceResult: computeSlice({ ...state, presets }),
+      };
     }),
 
   resetLibraryDefaults: () =>
-    set(() => {
-      saveLibrary(DEFAULT_TOOLS, DEFAULT_PRESETS);
+    set((state) => {
+      saveLibrary(DEFAULT_TOOLS, DEFAULT_MATERIALS, DEFAULT_PRESETS);
       return {
         tools: DEFAULT_TOOLS,
+        materials: DEFAULT_MATERIALS,
         presets: DEFAULT_PRESETS,
+        toolEditorToolId: DEFAULT_TOOLS[0].id,
         primaryToolId: DEFAULT_TOOLS[0].id,
         detailToolId: DEFAULT_TOOLS[1].id,
+        chamferToolId: DEFAULT_TOOLS[2].id,
+        sliceResult: computeSlice({
+          ...state,
+          tools: DEFAULT_TOOLS,
+          materials: DEFAULT_MATERIALS,
+          presets: DEFAULT_PRESETS,
+        }),
       };
     }),
 
