@@ -10,12 +10,20 @@ import {
   Link2,
   MousePointerClick,
   Plus,
+  RefreshCw,
+  Send,
   Sliders,
   Trash2,
   Wand2,
+  Wifi,
+  WifiOff,
   Wrench,
 } from 'lucide-react';
-import { approvalKey, useCncStore } from '../store/useCncStore';
+import {
+  approvalKey,
+  useCncStore,
+  type ExportModalIntent,
+} from '../store/useCncStore';
 import { getToolMaterialStatus } from '../cam/autoSlice';
 import { analyzeToolUsage } from '../cam/exportPlanner';
 import { stitchSelectedEdges } from '../cam/edgeExtractor';
@@ -69,6 +77,8 @@ export function SidebarRight() {
   const sliceResult = useCncStore((s) => s.sliceResult);
   const selectedOpId = useCncStore((s) => s.selectedOpId);
   const hiddenOpIds = useCncStore((s) => s.hiddenOpIds);
+  const piStatus = useCncStore((s) => s.piStatus);
+  const piUrl = useCncStore((s) => s.piConfig.controllerUrl);
   const pickingOpId = useCncStore((s) => s.pickingOpId);
   const pickChainMode = useCncStore((s) => s.pickChainMode);
 
@@ -85,6 +95,7 @@ export function SidebarRight() {
   const setSelectedOpId = useCncStore((s) => s.setSelectedOpId);
   const toggleOpVisibility = useCncStore((s) => s.toggleOpVisibility);
   const setShowGcodeModal = useCncStore((s) => s.setShowGcodeModal);
+  const checkPiConnection = useCncStore((s) => s.checkPiConnection);
   const openToolMaterialConfig = useCncStore((s) => s.openToolMaterialConfig);
   const setMissingProfilePrompt = useCncStore((s) => s.setMissingProfilePrompt);
   const approveMaterialDefaultsForTools = useCncStore(
@@ -124,7 +135,7 @@ export function SidebarRight() {
 
   const toolAnalysis = analyzeToolUsage(sliceResult?.toolpaths ?? []);
 
-  const handleOpenExportPage = () => {
+  const handleOpenExportPage = (intent: ExportModalIntent) => {
     if (!sliceResult) return;
     const unconfirmedOpTools = Array.from(
       new Set(
@@ -144,11 +155,12 @@ export function SidebarRight() {
         materialId: stockMaterialId,
         missingToolIds: unconfirmedOpTools,
         triggerExportAfter: true,
+        exportIntent: intent,
       });
       return;
     }
 
-    setShowGcodeModal(true);
+    setShowGcodeModal(true, intent);
   };
 
   return (
@@ -622,14 +634,77 @@ export function SidebarRight() {
           </span>
         </div>
 
-        <button
-          onClick={handleOpenExportPage}
-          disabled={!sliceResult || sliceResult.totalMoves === 0}
-          className="w-full flex items-center justify-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-zinc-950 text-xs font-bold py-2.5 px-3 transition-colors cursor-pointer shadow-sm"
-        >
-          <Download className="w-4 h-4" />
-          Export G-Code (.nc)…
-        </button>
+        {/* Bambu-style Dual Action Stack: Export G-Code + Send to Machine (Green when Pi/CNC Online!) */}
+        <div className="space-y-1.5 pt-0.5">
+          <button
+            onClick={() => handleOpenExportPage('export')}
+            disabled={!sliceResult || sliceResult.totalMoves === 0}
+            className={`w-full flex items-center justify-center gap-2 rounded-lg text-xs font-bold py-2 px-3 transition-colors cursor-pointer disabled:opacity-40 ${
+              piStatus.state === 'online'
+                ? 'border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-100'
+                : 'bg-sky-500 hover:bg-sky-400 text-zinc-950 shadow-sm'
+            }`}
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export G-Code (.nc)…
+          </button>
+
+          <div className="flex items-stretch gap-1.5">
+            <button
+              onClick={() => handleOpenExportPage('send-to-machine')}
+              disabled={!sliceResult || sliceResult.totalMoves === 0}
+              title={
+                piStatus.state === 'online'
+                  ? `Machine ONLINE (${piStatus.controllerName ?? 'Pi Bridge'} · ${piStatus.latencyMs ?? 1}ms) — click to send files to Pi / CNC storage`
+                  : `Machine offline (${piUrl}) — click to configure Pi or stage in Control queue`
+              }
+              className={`flex-1 flex items-center justify-between gap-2 rounded-lg text-xs font-bold py-2 px-3 transition-all cursor-pointer disabled:opacity-40 ${
+                piStatus.state === 'online'
+                  ? 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950 shadow-sm ring-1 ring-emerald-400/50'
+                  : 'border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200'
+              }`}
+            >
+              <span className="flex items-center gap-1.5">
+                <Send className="w-3.5 h-3.5" />
+                Send to Machine
+              </span>
+
+              {piStatus.state === 'online' ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-zinc-950/20 px-1.5 py-0.5 text-[10px] font-semibold">
+                  <Wifi className="w-2.5 h-2.5" />
+                  Online
+                </span>
+              ) : piStatus.state === 'checking' ? (
+                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-sky-400">
+                  <RefreshCw className="w-2.5 h-2.5 animate-spin" />
+                  Checking
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium text-zinc-400">
+                  <WifiOff className="w-2.5 h-2.5" />
+                  Offline
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => void checkPiConnection(false)}
+              disabled={piStatus.state === 'checking'}
+              title={`Check if CNC / Raspberry Pi is online (${piUrl})`}
+              className={`flex items-center justify-center rounded-lg border px-2 transition-colors cursor-pointer disabled:opacity-50 ${
+                piStatus.state === 'online'
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                  : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
+              }`}
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  piStatus.state === 'checking' ? 'animate-spin text-sky-400' : ''
+                }`}
+              />
+            </button>
+          </div>
+        </div>
       </div>
     </aside>
   );

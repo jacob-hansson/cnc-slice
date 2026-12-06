@@ -23,6 +23,12 @@ import {
   generateOperationToolpath,
 } from '../cam/toolpathEngine';
 import { generateWorkBeeGcode } from '../cam/gcodeGenerator';
+import {
+  probeMachineOnline,
+  type MachineQueuedFile,
+  type PiConnectionConfig,
+  type PiOnlineStatus,
+} from '../cam/piBridgeClient';
 import type {
   CamOperation,
   ExtractedFeature,
@@ -52,8 +58,42 @@ export type WorkspaceTab =
 export type ToolEditorSubTab = 'geometry' | 'materials';
 export type CamPanelMode = 'auto' | 'manual';
 export type ThemeMode = 'dark' | 'light';
+export type ExportModalIntent = 'export' | 'send-to-machine';
 
 const THEME_STORAGE_KEY = 'cnc-slice-theme-v1';
+const PI_CFG_STORAGE_KEY = 'cnc-slice-pi-control-v1';
+
+function defaultPiConfig(): PiConnectionConfig {
+  return {
+    mode: 'demo',
+    controllerUrl: 'http://workbee-pi.local:8080',
+    overviewCamUrl: '',
+    toolheadCamUrl: '',
+    showCrosshair: true,
+    flipToolheadCam: false,
+    defaultTransferTarget: 'controller-sd',
+  };
+}
+
+function loadSavedPiConfig(): PiConnectionConfig {
+  try {
+    const raw = localStorage.getItem(PI_CFG_STORAGE_KEY);
+    if (raw) {
+      return { ...defaultPiConfig(), ...JSON.parse(raw) };
+    }
+  } catch {
+    // ignore
+  }
+  return defaultPiConfig();
+}
+
+function savePiConfig(cfg: PiConnectionConfig) {
+  try {
+    localStorage.setItem(PI_CFG_STORAGE_KEY, JSON.stringify(cfg));
+  } catch {
+    // ignore
+  }
+}
 
 function loadSavedTheme(): ThemeMode {
   try {
@@ -68,8 +108,9 @@ export interface MissingProfilePrompt {
   reason: 'auto-slice' | 'material-change' | 'tool-select' | 'export';
   materialId: string;
   missingToolIds: string[];
-  /** Optional callback key if user clicked Export */
+  /** Optional callback key if user clicked Export or Send to Machine */
   triggerExportAfter?: boolean;
+  exportIntent?: ExportModalIntent;
 }
 
 const STORAGE_KEY = 'cnc-slice-user-library-v3';
@@ -407,6 +448,7 @@ export interface CncState {
   showToolpaths: boolean;
   showRapids: boolean;
   showGcodeModal: boolean;
+  exportModalIntent: ExportModalIntent;
   stockFreeMoveMode: boolean;
   isGizmoDragging: boolean;
   simProgress: number;
@@ -414,6 +456,11 @@ export interface CncState {
   simSpeed: number;
   /** Per-operation visibility toggles for 3D toolpath & stock simulation inspection (does NOT disable G-code export) */
   hiddenOpIds: Record<string, true>;
+  /** Shared Raspberry Pi / CNC connection config, live online probe status & sent job queue */
+  piConfig: PiConnectionConfig;
+  piStatus: PiOnlineStatus;
+  sentMachineQueue: MachineQueuedFile[];
+  activeQueuedJobId: string | null;
   cameraCommand: { preset: CameraPreset; seq: number };
   loadingMessage: string | null;
   errorMessage: string | null;
@@ -470,7 +517,16 @@ export interface CncState {
       | 'showRapids'
   ) => void;
   triggerCamera: (preset: CameraPreset) => void;
-  setShowGcodeModal: (open: boolean) => void;
+  setShowGcodeModal: (open: boolean, intent?: ExportModalIntent) => void;
+  setExportModalIntent: (intent: ExportModalIntent) => void;
+
+  // Actions — Raspberry Pi / Machine Online & Job Queue
+  updatePiConfig: (patch: Partial<PiConnectionConfig>) => void;
+  checkPiConnection: (silent?: boolean) => Promise<PiOnlineStatus>;
+  setSentMachineQueue: (files: MachineQueuedFile[]) => void;
+  updateQueuedFileStatus: (id: string, status: MachineQueuedFile['status']) => void;
+  setActiveQueuedJobId: (id: string | null) => void;
+  clearSentMachineQueue: () => void;
 
   // Actions — CAM & Auto-Slice
   setPrimaryToolId: (id: string) => void;
@@ -612,12 +668,21 @@ export const useCncStore = create<CncState>((set, get) => ({
   showToolpaths: true,
   showRapids: true,
   showGcodeModal: false,
+  exportModalIntent: 'export',
   stockFreeMoveMode: false,
   isGizmoDragging: false,
   simProgress: 1,
   simPlaying: false,
   simSpeed: 5,
   hiddenOpIds: {},
+  piConfig: loadSavedPiConfig(),
+  piStatus: {
+    state: 'offline',
+    lastCheckedAt: null,
+    supportsSdUpload: false,
+  },
+  sentMachineQueue: [],
+  activeQueuedJobId: null,
   cameraCommand: { preset: 'stock', seq: 0 },
   loadingMessage: null,
   errorMessage: null,
@@ -1072,7 +1137,64 @@ export const useCncStore = create<CncState>((set, get) => ({
       cameraCommand: { preset, seq: state.cameraCommand.seq + 1 },
     })),
 
-  setShowGcodeModal: (open) => set({ showGcodeModal: open }),
+  setShowGcodeModal: (open, intent) =>
+    set((state) => ({
+      showGcodeModal: open,
+      exportModalIntent: intent ?? state.exportModalIntent,
+    })),
+
+  setExportModalIntent: (intent) => set({ exportModalIntent: intent }),
+
+  updatePiConfig: (patch) =>
+    set((state) => {
+      const next = { ...state.piConfig, ...patch };
+      savePiConfig(next);
+      return { piConfig: next };
+    }),
+
+  checkPiConnection: async (silent = false) => {
+    const url = get().piConfig.controllerUrl;
+    if (!silent) {
+      set((state) => ({
+        piStatus: { ...state.piStatus, state: 'checking' },
+      }));
+    }
+    const status = await probeMachineOnline(url);
+    set((state) => {
+      // If machine just came online and user was in demo mode, keep their mode choice OR let them switch cleanly;
+      // update piStatus globally so Send to Machine button immediately turns green!
+      return {
+        piStatus: status,
+        piConfig:
+          status.state === 'online' && !silent
+            ? (() => {
+                const next = { ...state.piConfig, mode: 'pi-live' as const };
+                savePiConfig(next);
+                return next;
+              })()
+            : state.piConfig,
+      };
+    });
+    return status;
+  },
+
+  setSentMachineQueue: (files) =>
+    set({
+      sentMachineQueue: files,
+      activeQueuedJobId: files[0]?.id ?? null,
+    }),
+
+  updateQueuedFileStatus: (id, status) =>
+    set((state) => ({
+      sentMachineQueue: state.sentMachineQueue.map((f) =>
+        f.id === id ? { ...f, status } : f
+      ),
+    })),
+
+  setActiveQueuedJobId: (id) => set({ activeQueuedJobId: id }),
+
+  clearSentMachineQueue: () =>
+    set({ sentMachineQueue: [], activeQueuedJobId: null }),
 
   setPrimaryToolId: (id) =>
     set((state) => {

@@ -116,3 +116,18 @@ The **CNC Control** workspace in CNC Slice is pre-wired for this exact port layo
 2. **Test VFD + USB stability under load:** Spin the 2.2 kW spindle from 8,000 → 24,000 RPM while watching **both camera streams and the controller status** for 5 minutes. If either camera freezes or serial drops when the VFD starts, add ferrites, verify single-point spindle shield grounding, and separate cables before running a real job.
 3. **Never rely on browser E-STOP:** The red E-STOP button in **CNC Control** sends `M112` over the network, which cannot stop a runaway machine if Wi-Fi drops or the Pi hangs. Keep the physical mushroom E-STOP within arm's reach of the WorkBee at all times.
 4. **Workholding for Mobula plates:** Use toe clamps, blue-tape + CA glue, or fixture screws outside the outer contour—and verify **Holding Tabs** (e.g., 4 tabs, 8 mm wide × 2.5 mm tall) are enabled in CNC Slice before cutting through an aluminum plate.
+
+---
+
+## 7. Raspberry Pi Bridge HTTP API (Used by "Send to Machine" & Live Check)
+
+CNC Slice probes and uploads directly to the Pi URL configured in **Control → Pi & Cameras Setup** (default `http://workbee-pi.local:8080`):
+
+| Endpoint | Method | Purpose |
+| --- | --- | --- |
+| `/api/status` | `GET` | Online check (turns **Send to Machine** green). Returns `{ online: true, state: "IDLE", controller: "WorkBee Duet", supportsSdUpload: true }`. |
+| `/api/jobs/upload` | `POST` | Receives `{ filename, gcode, target: "controller-sd" \| "pi-stream", meta }`. In `controller-sd` mode the Pi forwards the file straight to the CNC controller's SD card (`/gcodes/`) so cuts run reliably without USB/Wi-Fi streaming risk; in `pi-stream` mode it stores the file on Pi disk for local USB streaming. |
+| `/api/jobs/start` | `POST` | Starts a queued job `{ filename, target }` when clicked in the **Control** tab. |
+| `/api/gcode` | `POST` | Sends a single jog/probe/MDI command `{ command }`. |
+
+> **Direct Duet RRF Fallback:** If you point CNC Slice directly at a **WorkBee Duet 2/3 Ethernet/Wi-Fi IP**, CNC Slice automatically falls back to RepRapFirmware's native `GET /rr_status?type=2`, `POST /rr_upload?name=0:/gcodes/<filename>`, and `M32` start commands with zero extra software required!

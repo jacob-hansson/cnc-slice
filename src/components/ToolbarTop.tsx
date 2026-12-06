@@ -50,6 +50,7 @@ export function ToolbarTop() {
   const triggerCamera = useCncStore((s) => s.triggerCamera);
   const machines = useCncStore((s) => s.machines);
   const activeMachineId = useCncStore((s) => s.activeMachineId);
+  const piOnline = useCncStore((s) => s.piStatus.state === 'online');
 
   const activeMachine =
     machines.find((m) => m.id === activeMachineId) ?? machines[0];
@@ -150,9 +151,23 @@ export function ToolbarTop() {
                 ? 'bg-emerald-500 text-zinc-950 shadow-xs'
                 : 'text-zinc-400 hover:text-zinc-100'
             }`}
+            title={
+              piOnline
+                ? 'CNC Control & Live Cameras (Machine Online)'
+                : 'CNC Control & Live Cameras (Offline / Virtual Demo)'
+            }
           >
             <Radio className="w-3.5 h-3.5" />
             Control
+            {piOnline && (
+              <span
+                className={`inline-block h-2 w-2 rounded-full ${
+                  activeWorkspace === 'control'
+                    ? 'bg-zinc-950'
+                    : 'bg-emerald-400 animate-pulse'
+                }`}
+              />
+            )}
           </button>
         </nav>
 

@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { ToolbarTop } from './components/ToolbarTop';
 import { SidebarLeft } from './components/SidebarLeft';
 import { SidebarRight } from './components/SidebarRight';
@@ -15,6 +16,19 @@ import { useCncStore } from './store/useCncStore';
 
 export default function App() {
   const activeWorkspace = useCncStore((s) => s.activeWorkspace);
+  const checkPiConnection = useCncStore((s) => s.checkPiConnection);
+  const piUrl = useCncStore((s) => s.piConfig.controllerUrl);
+
+  // Periodic lightweight check so "Send to Machine" turns green automatically when the Pi/CNC powers on
+  useEffect(() => {
+    void checkPiConnection(true);
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void checkPiConnection(true);
+      }
+    }, 15000);
+    return () => window.clearInterval(id);
+  }, [checkPiConnection, piUrl]);
 
   return (
     <div className="flex flex-col w-screen h-screen bg-zinc-950 text-zinc-100 overflow-hidden">

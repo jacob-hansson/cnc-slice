@@ -86,12 +86,18 @@ Next to the environments is **`Setup & Library ▾`** (containing **Tools**, **M
 - **Play / Pause / Reset** and adjust speed with the **continuous slider (`0.1×` → `50×`)** or quick presets (**`0.25×`**, **`0.5×`**, **`1×`**, **`5×`**, **`15×`**, **`40×`**)—sub-1× slow-motion is great for inspecting ramped entries and 45° chamfers.
 - Toggle **Op Colors**, **HD** (extra-sharp `0.39 mm` circular walls), and **Ghost** (translucent CAD overlay to compare carved stock against the original model).
 
-#### D. Export G-Code (Manual Tool-Change Safe Export Page)
-- Click **Export G-Code (.nc)…** at the bottom of the right sidebar to open the dedicated **Export Page**.
-- Choose how you want to export:
-  1. **Separate Files by Tool *(Recommended for manual tool changers)*:** Groups consecutive operations sharing the same bit into one `.nc` file per tool (`01_..._D6mm.nc`, `02_..._D3.175mm.nc`). Swap bits and **re-probe Z0 on the stock top** (leaving X0 Y0 untouched!) between files.
-  2. **All Operations as Individual Files:** Exports every toolpath as its own numbered `.nc` file (`01_Facing`, `02_Pockets`, etc.)—download them individually or as a single clean **`.zip` bundle**.
-  3. **Specific Toolpath(s) Only:** Check just the single operation (or subset) you want to export.
+#### D. Export G-Code or Send to Machine (Bambu Studio–Style)
+At the bottom of the right sidebar you have two action buttons:
+- **Export G-Code (.nc)…** — opens the dedicated Export Page to inspect & download `.nc` files (or a `.zip` bundle) to your computer.
+- **Send to Machine** — automatically pings your Raspberry Pi / CNC every 15 seconds (or click the **Refresh** icon anytime). **When the machine is online, this button lights up green!** Clicking it opens the **Send to Machine** panel where you can choose:
+  - **Offload to CNC Storage (SD Card via Pi) *(Most Reliable)*:** Transfers `.nc` file(s) via the Pi directly onto your CNC controller's onboard SD card (`/gcodes/` on Duet RRF / FluidNC) so Wi-Fi or USB hiccups can never stall a cut.
+  - **Queue on Pi & Run Live:** Saves `.nc` file(s) onto the Raspberry Pi's local disk so the Pi streams them over short shielded USB (works with any USB CNC like GRBL / BlackBox / Duet) while you monitor cameras in **Control**.
+  - **Offline / Virtual Demo:** Even when your machine is powered off, you can stage all split files directly into the **Control** tab's multi-file job queue to test the workflow.
+
+Inside the Export / Send page, choose how files are split:
+  1. **Separate Files by Tool *(Recommended for manual tool changers)*:** Groups consecutive operations sharing the same bit into one `.nc` file per tool (`01_..._D6mm.nc`, `02_..._D3_175mm.nc`). Swap bits and **re-probe Z0 on the stock top** (leaving X0 Y0 untouched!) between files.
+  2. **All Operations as Individual Files:** Exports every toolpath as its own numbered `.nc` file (`01_Facing`, `02_Pockets`, etc.)—download individually, as a **`.zip` bundle**, or send all to the machine queue.
+  3. **Specific Toolpath(s) Only:** Check just the single operation (or subset) you want.
   4. **Full Job in One File (One-Go):** Combines everything into a single `.nc` file. If multiple different tools are present, CNC Slice **warns you immediately** so you never accidentally mill with the wrong bit, and lets you switch to separate files or insert an **`M0` Pause + Retract + Park** (or `T# M6` macro) between tools.
 
 ---

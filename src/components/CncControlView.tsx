@@ -5,10 +5,12 @@ import {
   ArrowRight,
   ArrowUp,
   Camera,
+  CheckCircle2,
   Crosshair,
   FileCode2,
   FlipHorizontal2,
   Gauge,
+  HardDriveUpload,
   Home,
   LayoutGrid,
   Maximize2,
@@ -24,43 +26,13 @@ import {
   Terminal,
   Wifi,
   WifiOff,
+  Wrench,
 } from 'lucide-react';
 import { useCncStore } from '../store/useCncStore';
+import type { MachineQueuedFile } from '../cam/piBridgeClient';
 
 type MachineRunState = 'IDLE' | 'RUNNING' | 'HOLD' | 'HOMING' | 'ESTOP';
 type CameraLayout = 'split' | 'overview' | 'toolhead' | 'pip';
-
-interface PiConfig {
-  mode: 'demo' | 'pi-live';
-  controllerUrl: string;
-  overviewCamUrl: string;
-  toolheadCamUrl: string;
-  showCrosshair: boolean;
-  flipToolheadCam: boolean;
-}
-
-const PI_CFG_KEY = 'cnc-slice-pi-control-v1';
-
-function loadPiConfig(): PiConfig {
-  try {
-    const raw = localStorage.getItem(PI_CFG_KEY);
-    if (raw) return { ...defaultPiConfig(), ...JSON.parse(raw) };
-  } catch {
-    // ignore
-  }
-  return defaultPiConfig();
-}
-
-function defaultPiConfig(): PiConfig {
-  return {
-    mode: 'demo',
-    controllerUrl: 'http://workbee-pi.local:8080',
-    overviewCamUrl: '',
-    toolheadCamUrl: '',
-    showCrosshair: true,
-    flipToolheadCam: false,
-  };
-}
 
 interface LogEntry {
   id: number;
@@ -85,12 +57,21 @@ export function CncControlView() {
   const sliceResult = useCncStore((s) => s.sliceResult);
   const stock = useCncStore((s) => s.stock);
 
-  const machine = machines.find((m) => m.id === activeMachineId) ?? machines[0];
+  // Shared Raspberry Pi config, live online status & multi-file job queue
+  const piCfg = useCncStore((s) => s.piConfig);
+  const piStatus = useCncStore((s) => s.piStatus);
+  const updatePiConfig = useCncStore((s) => s.updatePiConfig);
+  const checkPiConnection = useCncStore((s) => s.checkPiConnection);
+  const sentMachineQueue = useCncStore((s) => s.sentMachineQueue);
+  const activeQueuedJobId = useCncStore((s) => s.activeQueuedJobId);
+  const setActiveQueuedJobId = useCncStore((s) => s.setActiveQueuedJobId);
+  const updateQueuedFileStatus = useCncStore((s) => s.updateQueuedFileStatus);
 
-  const [piCfg, setPiCfg] = useState<PiConfig>(loadPiConfig);
+  const machine = machines.find((m) => m.id === activeMachineId) ?? machines[0];
+  const piConnected = piStatus.state === 'online';
+
   const [showPiSettings, setShowPiSettings] = useState(false);
   const [camLayout, setCamLayout] = useState<CameraLayout>('split');
-  const [piConnected, setPiConnected] = useState(false);
 
   // Machine DRO & Live State
   const [runState, setRunState] = useState<MachineRunState>('IDLE');
@@ -129,16 +110,36 @@ export function CncControlView() {
   };
 
   useEffect(() => {
-    try {
-      localStorage.setItem(PI_CFG_KEY, JSON.stringify(piCfg));
-    } catch {
-      // ignore
-    }
-  }, [piCfg]);
-
-  useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [logs]);
+
+  const activeQueuedFile: MachineQueuedFile | null =
+    sentMachineQueue.find((f) => f.id === activeQueuedJobId) ??
+    sentMachineQueue[0] ??
+    null;
+
+  // Automatically load the active file sent from "Send to Machine" into the Job Runner!
+  useEffect(() => {
+    if (!activeQueuedFile) return;
+    const cleanLines = activeQueuedFile.gcode
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !l.startsWith('('));
+    setLoadedJobName(activeQueuedFile.filename);
+    setLoadedGcodeLines(cleanLines);
+    setJobLineIdx(0);
+    pushLog(
+      'info',
+      `Queued "${activeQueuedFile.filename}" (${activeQueuedFile.toolSummary}) — ${
+        activeQueuedFile.destination === 'duet-sd'
+          ? 'stored on CNC SD card'
+          : activeQueuedFile.destination === 'pi-live'
+          ? 'ready on Raspberry Pi'
+          : 'staged in Virtual Demo'
+      }.`
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeQueuedFile?.id]);
 
   const wcs: [number, number, number] = [
     Math.round((mcs[0] - wcsOffset[0]) * 1000) / 1000,
@@ -293,21 +294,72 @@ export function CncControlView() {
 
   const handleConnectPi = async () => {
     pushLog('info', `Checking Raspberry Pi controller at ${piCfg.controllerUrl}…`);
-    try {
-      const res = await fetch(`${piCfg.controllerUrl.replace(/\/$/, '')}/api/status`, {
-        signal: AbortSignal.timeout(2500),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setPiConnected(true);
-      setPiCfg((prev) => ({ ...prev, mode: 'pi-live' }));
-      pushLog('rx', `Connected to Raspberry Pi CNC bridge at ${piCfg.controllerUrl}`);
-    } catch {
-      setPiConnected(false);
+    const status = await checkPiConnection(false);
+    if (status.state === 'online') {
+      pushLog(
+        'rx',
+        `Connected to ${status.controllerName ?? 'Raspberry Pi CNC bridge'} at ${
+          piCfg.controllerUrl
+        } (${status.latencyMs ?? 1}ms)`
+      );
+    } else {
       pushLog(
         'warn',
         `Could not reach ${piCfg.controllerUrl}. Staying in Virtual Demo mode until Pi bridge is online.`
       );
     }
+  };
+
+  const handleStartJob = async () => {
+    if (runState === 'ESTOP') return;
+    if (activeQueuedFile) {
+      updateQueuedFileStatus(activeQueuedFile.id, 'running');
+    }
+
+    // If connected to a real Raspberry Pi / Duet controller, trigger remote start!
+    if (piCfg.mode === 'pi-live' && piConnected && activeQueuedFile) {
+      if (piStatus.protocol === 'duet-rrf') {
+        await sendGcode(`M32 "0:/gcodes/${activeQueuedFile.filename}"`);
+        setRunState('RUNNING');
+        return;
+      }
+      try {
+        const res = await fetch(
+          `${piCfg.controllerUrl.replace(/\/$/, '')}/api/jobs/start`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              filename: activeQueuedFile.filename,
+              target: activeQueuedFile.target,
+            }),
+          }
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        setRunState('RUNNING');
+        pushLog(
+          'rx',
+          `Started "${activeQueuedFile.filename}" on ${
+            activeQueuedFile.target === 'controller-sd'
+              ? 'CNC SD storage'
+              : 'Raspberry Pi USB streamer'
+          }.`
+        );
+      } catch (err) {
+        pushLog(
+          'warn',
+          `Could not start remote job: ${
+            err instanceof Error ? err.message : 'network error'
+          }`
+        );
+      }
+      return;
+    }
+
+    if (jobLineIdx >= loadedGcodeLines.length) setJobLineIdx(0);
+    setRunState('RUNNING');
+    setSpindleOn(true);
+    pushLog('info', `Streaming job "${loadedJobName}"…`);
   };
 
   // Virtual job playback ticker when running a loaded G-code job in Demo mode
@@ -341,6 +393,9 @@ export function CncControlView() {
         if (next >= loadedGcodeLines.length) {
           setRunState('IDLE');
           setSpindleOn(false);
+          if (activeQueuedFile) {
+            updateQueuedFileStatus(activeQueuedFile.id, 'done');
+          }
           pushLog('info', 'Job completed cleanly — spindle stopped & retracted.');
         }
         return next;
@@ -377,7 +432,7 @@ export function CncControlView() {
 
           <div className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
             <button
-              onClick={() => setPiCfg((c) => ({ ...c, mode: 'demo' }))}
+              onClick={() => updatePiConfig({ mode: 'demo' })}
               className={`rounded px-2.5 py-1 font-medium cursor-pointer transition-colors ${
                 piCfg.mode === 'demo'
                   ? 'bg-zinc-800 text-sky-300'
@@ -387,10 +442,12 @@ export function CncControlView() {
               Virtual Demo
             </button>
             <button
-              onClick={handleConnectPi}
+              onClick={() => void handleConnectPi()}
               className={`flex items-center gap-1 rounded px-2.5 py-1 font-medium cursor-pointer transition-colors ${
-                piCfg.mode === 'pi-live'
+                piConnected
                   ? 'bg-emerald-500/20 text-emerald-300'
+                  : piCfg.mode === 'pi-live'
+                  ? 'bg-amber-500/20 text-amber-300'
                   : 'text-zinc-500 hover:text-zinc-200'
               }`}
             >
@@ -399,7 +456,7 @@ export function CncControlView() {
               ) : (
                 <WifiOff className="w-3 h-3" />
               )}
-              Raspberry Pi Live
+              Raspberry Pi Live {piConnected ? '(Online)' : ''}
             </button>
           </div>
 
@@ -450,9 +507,7 @@ export function CncControlView() {
             <input
               type="text"
               value={piCfg.controllerUrl}
-              onChange={(e) =>
-                setPiCfg((c) => ({ ...c, controllerUrl: e.target.value }))
-              }
+              onChange={(e) => updatePiConfig({ controllerUrl: e.target.value })}
               placeholder="http://workbee-pi.local:8080"
               className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
             />
@@ -464,9 +519,7 @@ export function CncControlView() {
             <input
               type="text"
               value={piCfg.overviewCamUrl}
-              onChange={(e) =>
-                setPiCfg((c) => ({ ...c, overviewCamUrl: e.target.value }))
-              }
+              onChange={(e) => updatePiConfig({ overviewCamUrl: e.target.value })}
               placeholder="http://workbee-pi.local:8081/?action=stream"
               className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
             />
@@ -478,9 +531,7 @@ export function CncControlView() {
             <input
               type="text"
               value={piCfg.toolheadCamUrl}
-              onChange={(e) =>
-                setPiCfg((c) => ({ ...c, toolheadCamUrl: e.target.value }))
-              }
+              onChange={(e) => updatePiConfig({ toolheadCamUrl: e.target.value })}
               placeholder="http://workbee-pi.local:8082/?action=stream"
               className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
             />
@@ -674,7 +725,7 @@ export function CncControlView() {
             <div className="flex items-center gap-1.5">
               <button
                 onClick={() =>
-                  setPiCfg((c) => ({ ...c, showCrosshair: !c.showCrosshair }))
+                  updatePiConfig({ showCrosshair: !piCfg.showCrosshair })
                 }
                 className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium cursor-pointer ${
                   piCfg.showCrosshair
@@ -688,7 +739,7 @@ export function CncControlView() {
               </button>
               <button
                 onClick={() =>
-                  setPiCfg((c) => ({ ...c, flipToolheadCam: !c.flipToolheadCam }))
+                  updatePiConfig({ flipToolheadCam: !piCfg.flipToolheadCam })
                 }
                 className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium cursor-pointer ${
                   piCfg.flipToolheadCam
@@ -827,11 +878,68 @@ export function CncControlView() {
               </button>
             </div>
 
+            {/* Sent Multi-File Queue (from "Send to Machine") */}
+            {sentMachineQueue.length > 0 && (
+              <div className="space-y-1 rounded-lg border border-zinc-800 bg-zinc-950/75 p-2">
+                <div className="flex items-center justify-between text-[10px] text-zinc-400">
+                  <span className="font-semibold uppercase tracking-wider flex items-center gap-1">
+                    <HardDriveUpload className="w-3 h-3 text-emerald-400" />
+                    Sent Queue ({sentMachineQueue.length} file
+                    {sentMachineQueue.length === 1 ? '' : 's'})
+                  </span>
+                  <span className="text-emerald-400 font-mono">
+                    {sentMachineQueue[0].destination === 'duet-sd'
+                      ? 'CNC SD'
+                      : sentMachineQueue[0].destination === 'pi-live'
+                      ? 'Pi Disk'
+                      : 'Demo'}
+                  </span>
+                </div>
+                <div className="space-y-1 max-h-32 overflow-y-auto">
+                  {sentMachineQueue.map((qf, idx) => {
+                    const isSel = activeQueuedFile?.id === qf.id;
+                    return (
+                      <button
+                        key={qf.id}
+                        onClick={() => setActiveQueuedJobId(qf.id)}
+                        className={`w-full text-left rounded-md border px-2 py-1 text-[10px] transition-colors cursor-pointer ${
+                          isSel
+                            ? 'border-sky-500/60 bg-sky-500/15 text-zinc-100'
+                            : 'border-zinc-800/80 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="font-mono font-semibold truncate">
+                            {idx + 1}. {qf.filename}
+                          </span>
+                          {qf.status === 'done' && (
+                            <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 text-[9px] text-amber-300/90 truncate mt-0.5">
+                          <Wrench className="w-2.5 h-2.5 shrink-0" />
+                          {qf.toolSummary}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {loadedJobName ? (
               <div className="space-y-2">
                 <div className="text-xs font-medium text-zinc-100 truncate">
                   {loadedJobName}
                 </div>
+                {activeQueuedFile && (
+                  <div className="rounded border border-amber-500/35 bg-amber-950/25 px-2 py-1 text-[10px] text-amber-200 flex items-center gap-1.5">
+                    <Wrench className="w-3 h-3 text-amber-400 shrink-0" />
+                    <span className="truncate">
+                      Verify bit: <strong>{activeQueuedFile.toolSummary}</strong> &amp; Z0
+                    </span>
+                  </div>
+                )}
                 <div className="w-full h-2 rounded-full bg-zinc-800 overflow-hidden">
                   <div
                     className="h-full bg-emerald-400 transition-all duration-150"
@@ -863,12 +971,7 @@ export function CncControlView() {
                   ) : (
                     <button
                       disabled={runState === 'ESTOP'}
-                      onClick={() => {
-                        if (jobLineIdx >= loadedGcodeLines.length) setJobLineIdx(0);
-                        setRunState('RUNNING');
-                        setSpindleOn(true);
-                        pushLog('info', `Streaming job "${loadedJobName}"…`);
-                      }}
+                      onClick={() => void handleStartJob()}
                       className="flex items-center justify-center gap-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-zinc-950 font-semibold text-xs py-1.5 cursor-pointer"
                     >
                       <Play className="w-3.5 h-3.5" />

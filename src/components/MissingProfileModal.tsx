@@ -36,7 +36,7 @@ export function MissingProfileModal() {
 
   const openExportIfNeeded = () => {
     if (!prompt.triggerExportAfter) return;
-    setShowGcodeModal(true);
+    setShowGcodeModal(true, prompt.exportIntent ?? 'export');
   };
 
   const handleUseDefaults = () => {

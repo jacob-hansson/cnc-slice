@@ -3,18 +3,27 @@ import {
   AlertOctagon,
   AlertTriangle,
   Archive,
+  ArrowRight,
   Check,
   CheckCircle2,
   Copy,
+  Cpu,
   Download,
   FileCode2,
   Files,
   FolderArchive,
+  HardDriveUpload,
   Info,
   Layers,
   ListChecks,
+  Loader2,
   PauseCircle,
+  Radio,
+  RefreshCw,
+  Send,
   ShieldAlert,
+  Wifi,
+  WifiOff,
   Wrench,
   X,
 } from 'lucide-react';
@@ -32,6 +41,11 @@ import {
 } from '../cam/exportPlanner';
 import { OP_VISUAL_STYLE } from '../cam/simTimeline';
 import type { ToolChangePolicy } from '../cam/gcodeGenerator';
+import {
+  uploadFileToMachine,
+  type MachineQueuedFile,
+  type TransferTarget,
+} from '../cam/piBridgeClient';
 import { createZipBlob } from '../utils/zipBuilder';
 import { NumericInput } from './NumericInput';
 
@@ -59,9 +73,19 @@ function downloadTextFile(content: string, filename: string) {
   downloadBlob(blob, filename);
 }
 
+interface TransferItemState {
+  fileId: string;
+  filename: string;
+  state: 'pending' | 'uploading' | 'done' | 'error';
+  message: string;
+}
+
 export function ExportModal() {
   const open = useCncStore((s) => s.showGcodeModal);
+  const exportModalIntent = useCncStore((s) => s.exportModalIntent);
   const setOpen = useCncStore((s) => s.setShowGcodeModal);
+  const setExportModalIntent = useCncStore((s) => s.setExportModalIntent);
+  const setActiveWorkspace = useCncStore((s) => s.setActiveWorkspace);
   const sliceResult = useCncStore((s) => s.sliceResult);
   const part = useCncStore((s) => s.part);
   const machines = useCncStore((s) => s.machines);
@@ -69,6 +93,12 @@ export function ExportModal() {
   const materials = useCncStore((s) => s.materials);
   const stock = useCncStore((s) => s.stock);
   const placement = useCncStore((s) => s.placement);
+
+  const piConfig = useCncStore((s) => s.piConfig);
+  const piStatus = useCncStore((s) => s.piStatus);
+  const updatePiConfig = useCncStore((s) => s.updatePiConfig);
+  const checkPiConnection = useCncStore((s) => s.checkPiConnection);
+  const setSentMachineQueue = useCncStore((s) => s.setSentMachineQueue);
 
   const allToolpaths = useMemo(
     () => (sliceResult?.toolpaths ?? []).filter((tp) => tp.moves.length > 0),
@@ -90,10 +120,24 @@ export function ExportModal() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showMultiToolGuard, setShowMultiToolGuard] = useState(false);
 
-  // Reset sensible defaults whenever modal opens
+  // Send-to-Machine transfer state
+  const [transferTarget, setTransferTarget] = useState<TransferTarget>(
+    piConfig.defaultTransferTarget
+  );
+  const [isSending, setIsSending] = useState(false);
+  const [transferStates, setTransferStates] = useState<TransferItemState[]>([]);
+  const [transferBanner, setTransferBanner] = useState<{
+    tone: 'emerald' | 'amber' | 'red';
+    title: string;
+    detail: string;
+    canOpenControl?: boolean;
+  } | null>(null);
+
+  // Reset sensible defaults whenever modal opens & refresh machine online status
   useEffect(() => {
     if (!open) {
       setShowMultiToolGuard(false);
+      setIsSending(false);
       return;
     }
     const ids = allToolpaths.map((t) => t.operationId);
@@ -107,6 +151,11 @@ export function ExportModal() {
     }
     setActiveFileId(null);
     setShowMultiToolGuard(false);
+    setTransferStates([]);
+    setTransferBanner(null);
+    setTransferTarget(piConfig.defaultTransferTarget);
+    void checkPiConnection(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, allToolpaths, fullAnalysis.hasMultipleTools]);
 
   // Close on Escape
@@ -171,6 +220,9 @@ export function ExportModal() {
 
   if (!open || !sliceResult) return null;
 
+  const isSendMode = exportModalIntent === 'send-to-machine';
+  const isMachineOnline = piStatus.state === 'online';
+
   // Check if the current selection produces a single file containing multiple different tools
   const activeBundleHasToolChanges = exportFiles.some((f) => f.hasToolChanges);
   const isUnsafeContinuousMultiTool =
@@ -190,8 +242,9 @@ export function ExportModal() {
   const handleSelectStrategy = (next: ExportStrategy) => {
     setStrategy(next);
     setActiveFileId(null);
+    setTransferStates([]);
+    setTransferBanner(null);
     if (next === 'combined-one-go' && fullAnalysis.hasMultipleTools) {
-      // Trigger warning immediately when user chooses full one-go with multiple tools!
       setToolChangePolicy('none');
       setShowMultiToolGuard(true);
     }
@@ -242,6 +295,184 @@ export function ExportModal() {
     downloadBlob(zipBlob, `${baseSlug}_${label}_workbee.zip`);
   };
 
+  const buildToolSummary = (f: ExportFileEntry) =>
+    f.distinctTools
+      .map((t) => `Ø${t.toolDiameter}mm ${t.toolName}`)
+      .join(' → ');
+
+  /** Send files to live Raspberry Pi / CNC storage (re-checks connection first if offline) */
+  const handleSendToLiveMachine = async () => {
+    if (exportFiles.length === 0) return;
+    if (isUnsafeContinuousMultiTool) {
+      setShowMultiToolGuard(true);
+      return;
+    }
+
+    setIsSending(true);
+    setTransferBanner(null);
+
+    const status =
+      piStatus.state === 'online' ? piStatus : await checkPiConnection(false);
+
+    if (status.state !== 'online') {
+      setIsSending(false);
+      setTransferBanner({
+        tone: 'red',
+        title: `Could not reach machine at ${piConfig.controllerUrl}`,
+        detail:
+          'Check that your Raspberry Pi / WorkBee is powered on and on the same Wi-Fi/LAN, or click "Stage in Control Tab (Virtual Demo)" to test the multi-file job queue offline.',
+      });
+      return;
+    }
+
+    const initialProgress: TransferItemState[] = exportFiles.map((f) => ({
+      fileId: f.id,
+      filename: f.filename,
+      state: 'pending',
+      message: 'Waiting…',
+    }));
+    setTransferStates(initialProgress);
+
+    const queued: MachineQueuedFile[] = [];
+    let failedCount = 0;
+
+    for (let i = 0; i < exportFiles.length; i++) {
+      const f = exportFiles[i];
+      setTransferStates((prev) =>
+        prev.map((item) =>
+          item.fileId === f.id
+            ? {
+                ...item,
+                state: 'uploading',
+                message:
+                  transferTarget === 'controller-sd'
+                    ? 'Transferring via Pi to CNC SD storage…'
+                    : 'Uploading to Raspberry Pi job queue…',
+              }
+            : item
+        )
+      );
+
+      try {
+        const res = await uploadFileToMachine({
+          controllerUrl: piConfig.controllerUrl,
+          protocol: status.protocol,
+          target: transferTarget,
+          file: {
+            filename: f.filename,
+            gcode: f.gcode,
+            title: f.title,
+            subtitle: f.subtitle,
+            toolSummary: buildToolSummary(f),
+            estimatedTimeSec: f.estimatedTimeSec,
+            lineCount: f.lineCount,
+          },
+        });
+
+        setTransferStates((prev) =>
+          prev.map((item) =>
+            item.fileId === f.id
+              ? { ...item, state: 'done', message: res.message }
+              : item
+          )
+        );
+
+        queued.push({
+          id: `${Date.now()}-${i}-${f.id}`,
+          filename: f.filename,
+          title: f.title,
+          subtitle: f.subtitle,
+          toolSummary: buildToolSummary(f),
+          estimatedTimeSec: f.estimatedTimeSec,
+          lineCount: f.lineCount,
+          gcode: f.gcode,
+          target: transferTarget,
+          destination: res.destination,
+          sentAt: Date.now(),
+          status: 'ready',
+        });
+      } catch (err) {
+        failedCount += 1;
+        const msg =
+          err instanceof Error ? err.message : 'Upload failed (network error)';
+        setTransferStates((prev) =>
+          prev.map((item) =>
+            item.fileId === f.id ? { ...item, state: 'error', message: msg } : item
+          )
+        );
+      }
+    }
+
+    setIsSending(false);
+    if (queued.length > 0) {
+      setSentMachineQueue(queued);
+    }
+
+    if (failedCount === 0) {
+      setTransferBanner({
+        tone: 'emerald',
+        title: `Sent ${queued.length} file${queued.length === 1 ? '' : 's'} to ${
+          transferTarget === 'controller-sd'
+            ? 'CNC Controller Storage (SD)'
+            : 'Raspberry Pi Job Queue'
+        }!`,
+        detail:
+          transferTarget === 'controller-sd'
+            ? 'Files are stored on the CNC controller — verify your clamps & Work Zero (X0 Y0 Z0), then start from the machine panel or Control tab.'
+            : 'Files are saved locally on the Raspberry Pi. Open the Control tab to verify cameras, probe Work Zero, and run each file safely.',
+        canOpenControl: true,
+      });
+    } else {
+      setTransferBanner({
+        tone: 'amber',
+        title: `${queued.length}/${exportFiles.length} files uploaded (${failedCount} failed)`,
+        detail:
+          'Check the Pi bridge logs or SD card free space and retry any failed files.',
+        canOpenControl: queued.length > 0,
+      });
+    }
+  };
+
+  /** Stage all generated files into the Control workspace's Virtual Demo queue */
+  const handleStageVirtualDemo = () => {
+    if (exportFiles.length === 0) return;
+    if (isUnsafeContinuousMultiTool) {
+      setShowMultiToolGuard(true);
+      return;
+    }
+    const now = Date.now();
+    const queued: MachineQueuedFile[] = exportFiles.map((f, idx) => ({
+      id: `demo-${now}-${idx}-${f.id}`,
+      filename: f.filename,
+      title: f.title,
+      subtitle: f.subtitle,
+      toolSummary: buildToolSummary(f),
+      estimatedTimeSec: f.estimatedTimeSec,
+      lineCount: f.lineCount,
+      gcode: f.gcode,
+      target: transferTarget,
+      destination: 'virtual-demo',
+      sentAt: now,
+      status: 'ready',
+    }));
+    setSentMachineQueue(queued);
+    setTransferStates(
+      exportFiles.map((f) => ({
+        fileId: f.id,
+        filename: f.filename,
+        state: 'done',
+        message: 'Staged in Virtual WorkBee Queue',
+      }))
+    );
+    setTransferBanner({
+      tone: 'emerald',
+      title: `Staged ${queued.length} file${queued.length === 1 ? '' : 's'} in Control Tab (Virtual Demo)`,
+      detail:
+        'Open the Control tab to step through your multi-file job queue, test probing Work Zero, and run a live virtual cut.',
+      canOpenControl: true,
+    });
+  };
+
   const toggleSelectedOp = (opId: string) => {
     setSelectedOpIds((prev) =>
       prev.includes(opId) ? prev.filter((id) => id !== opId) : [...prev, opId]
@@ -253,7 +484,7 @@ export function ExportModal() {
   const visiblePreviewLines = truncatedPreview
     ? [
         ...previewLines.slice(0, 750),
-        `... (${(previewLines.length - 900).toLocaleString()} middle lines omitted in preview — full file included on Download/Copy) ...`,
+        `... (${(previewLines.length - 900).toLocaleString()} middle lines omitted in preview — full file included on Download/Send) ...`,
         ...previewLines.slice(-150),
       ]
     : previewLines;
@@ -264,26 +495,38 @@ export function ExportModal() {
       onClick={() => setOpen(false)}
     >
       <div
-        className="relative w-[min(1200px,96vw)] h-[min(860px,92vh)] rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl flex flex-col overflow-hidden"
+        className="relative w-[min(1220px,96vw)] h-[min(880px,92vh)] rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Export Page Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-900/70 px-5 py-3.5 shrink-0">
+        {/* Top Export & Send Page Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-900/70 px-5 py-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-400">
-              <FileCode2 className="w-5 h-5" />
+            <div
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+                isSendMode
+                  ? isMachineOnline
+                    ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-400'
+                    : 'bg-sky-500/15 border-sky-500/40 text-sky-400'
+                  : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+              }`}
+            >
+              {isSendMode ? (
+                <Send className="w-4 h-4" />
+              ) : (
+                <FileCode2 className="w-5 h-5" />
+              )}
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-sm sm:text-base font-bold text-zinc-100 truncate">
-                  Export WorkBee G-Code (.nc)
+                  {isSendMode ? 'Send Job to Machine' : 'Export WorkBee G-Code (.nc)'}
                 </h2>
                 <span className="rounded-md bg-zinc-800 border border-zinc-700 px-2 py-0.5 text-[10px] font-mono text-zinc-300">
                   {part?.name ?? 'Untitled Part'}
                 </span>
               </div>
               <p className="text-[11px] text-zinc-400 mt-0.5 truncate">
-                {machine.name} ({machine.spindleMode === 'vfd-pwm' ? 'VFD PWM M3/M5' : 'Manual Router'}) ·{' '}
+                {machine.name} ({machine.spindleMode === 'vfd-pwm' ? 'VFD PWM' : 'Manual Router'}) ·{' '}
                 {material.name} · {allToolpaths.length} op{allToolpaths.length === 1 ? '' : 's'} ·{' '}
                 <span
                   className={
@@ -300,15 +543,48 @@ export function ExportModal() {
             </div>
           </div>
 
+          {/* Bambu-style Destination Switcher: Export to Computer vs Send to Machine */}
           <div className="flex items-center gap-2">
-            <span className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-[10px] text-sky-300">
-              <Info className="w-3.5 h-3.5 shrink-0" />
-              WCS Local to Stock — Manual Work 0 overrides bed placement
-            </span>
+            <div className="flex items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1">
+              <button
+                onClick={() => setExportModalIntent('export')}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  !isSendMode
+                    ? 'bg-sky-500 text-zinc-950 shadow-xs'
+                    : 'text-zinc-400 hover:text-zinc-100'
+                }`}
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export to PC
+              </button>
+              <button
+                onClick={() => setExportModalIntent('send-to-machine')}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  isSendMode
+                    ? isMachineOnline
+                      ? 'bg-emerald-500 text-zinc-950 shadow-xs'
+                      : 'bg-sky-500 text-zinc-950 shadow-xs'
+                    : 'text-zinc-400 hover:text-zinc-100'
+                }`}
+              >
+                <Send className="w-3.5 h-3.5" />
+                Send to Machine
+                <span
+                  className={`inline-block h-2 w-2 rounded-full ${
+                    isMachineOnline
+                      ? isSendMode
+                        ? 'bg-zinc-950'
+                        : 'bg-emerald-400 animate-pulse'
+                      : 'bg-zinc-500'
+                  }`}
+                />
+              </button>
+            </div>
+
             <button
               onClick={() => setOpen(false)}
               className="rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 p-2 text-zinc-400 hover:text-zinc-100 cursor-pointer"
-              title="Close Export Page (Esc)"
+              title="Close (Esc)"
             >
               <X className="w-4 h-4" />
             </button>
@@ -317,15 +593,14 @@ export function ExportModal() {
 
         {/* Main Two-Column Body */}
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-          {/* LEFT COLUMN: Export Mode Selection & Manual Tool Change Controls */}
+          {/* LEFT COLUMN: File Splitting Mode & Manual Tool Change Safety */}
           <div className="w-full lg:w-[440px] shrink-0 border-b lg:border-b-0 lg:border-r border-zinc-800 bg-zinc-950 overflow-y-auto p-4 space-y-4">
-            {/* Export Mode Cards */}
+            {/* Export / Split Mode Cards */}
             <div className="space-y-2">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                1. Choose Export Mode
+                1. Choose File Split Mode
               </div>
 
-              {/* Mode 1: Separate Files by Tool Group */}
               <ModeCard
                 active={strategy === 'by-tool'}
                 onClick={() => handleSelectStrategy('by-tool')}
@@ -337,10 +612,9 @@ export function ExportModal() {
                     : '1 file'
                 }
                 badgeTone={fullAnalysis.hasMultipleTools ? 'emerald' : 'zinc'}
-                description="Groups consecutive operations using the same bit into one .nc file per tool setup. Swap bits & re-zero Z0 cleanly between files."
+                description="Groups consecutive operations sharing the same bit into one .nc file per tool setup. Swap bits & re-zero Z0 cleanly between files."
               />
 
-              {/* Mode 2: Individual File per Operation */}
               <ModeCard
                 active={strategy === 'per-operation'}
                 onClick={() => handleSelectStrategy('per-operation')}
@@ -351,7 +625,6 @@ export function ExportModal() {
                 description="Exports every toolpath as its own numbered .nc file (01_Facing, 02_Pockets…). Great for testing & measuring step-by-step."
               />
 
-              {/* Mode 3: Specific Operation(s) */}
               <ModeCard
                 active={strategy === 'selected-ops'}
                 onClick={() => handleSelectStrategy('selected-ops')}
@@ -359,10 +632,9 @@ export function ExportModal() {
                 title="Specific Toolpath(s) Only"
                 badge={`${selectedOpIds.length}/${allToolpaths.length} selected`}
                 badgeTone="fuchsia"
-                description="Pick a single operation (e.g. just Bearing Seat or Chamfer) or check a custom set of toolpaths to export."
+                description="Pick a single operation (e.g. just Bearing Seat or Chamfer) or check a custom subset of toolpaths."
               />
 
-              {/* Mode 4: Single Combined File (Full One-Go) */}
               <ModeCard
                 active={strategy === 'combined-one-go'}
                 onClick={() => handleSelectStrategy('combined-one-go')}
@@ -382,12 +654,12 @@ export function ExportModal() {
               />
             </div>
 
-            {/* Specific Operations Picker (only shown in selected-ops mode) */}
+            {/* Specific Operations Picker */}
             {strategy === 'selected-ops' && (
               <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-3 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-semibold text-zinc-200">
-                    Select Toolpaths to Export
+                    Select Toolpaths
                   </span>
                   <div className="flex items-center gap-1.5 text-[10px]">
                     <button
@@ -436,13 +708,14 @@ export function ExportModal() {
                             {idx + 1}. {tp.operationName}
                           </div>
                           <div className="text-[10px] font-mono text-zinc-400 truncate">
-                            Ø{tp.toolDiameter}mm {tp.toolName} · {formatTime(tp.estimatedTimeSec)}
+                            Ø{tp.toolDiameter}mm {tp.toolName} ·{' '}
+                            {formatTime(tp.estimatedTimeSec)}
                           </div>
                         </div>
                         <button
                           onClick={() => setSelectedOpIds([tp.operationId])}
                           className="rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300 cursor-pointer shrink-0"
-                          title="Export ONLY this operation"
+                          title="Select ONLY this operation"
                         >
                           Only
                         </button>
@@ -453,7 +726,7 @@ export function ExportModal() {
               </div>
             )}
 
-            {/* Extra tool-swap optimization tip in by-tool mode */}
+            {/* Extra tool-swap optimization tip */}
             {strategy === 'by-tool' &&
               fullAnalysis.repeatedAfterSwapTools.length > 0 && (
                 <div className="rounded-xl border border-sky-500/35 bg-sky-950/25 p-3 text-[11px] text-sky-200 flex gap-2.5">
@@ -463,7 +736,7 @@ export function ExportModal() {
                       Tip — Fewer Tool Swaps Possible:
                     </span>{' '}
                     <span className="text-sky-100/90">
-                      {fullAnalysis.repeatedAfterSwapTools.join(', ')} appears both before and after another tool. If you reorder operations in Slice so the same bit runs back-to-back, you’ll have fewer tool changes!
+                      {fullAnalysis.repeatedAfterSwapTools.join(', ')} appears both before and after another tool. Reordering operations in Slice so the same bit runs back-to-back reduces tool changes.
                     </span>
                   </div>
                 </div>
@@ -493,7 +766,7 @@ export function ExportModal() {
                       }`}
                     >
                       {isUnsafeContinuousMultiTool
-                        ? 'DANGER: Multiple Tools in Continuous One-Go Export!'
+                        ? 'DANGER: Multiple Tools in Continuous One-Go File!'
                         : `Tool-Change Pause Active (${
                             toolChangePolicy === 'm0-pause' ? 'M0 Pause' : 'T# M6 Macro'
                           })`}
@@ -504,18 +777,18 @@ export function ExportModal() {
                           This single file contains{' '}
                           <strong className="text-red-200">
                             {activeBundleTools.distinctTools.length} different tools
-                          </strong>{' '}
-                          ({activeBundleTools.distinctTools.map((t) => `Ø${t.toolDiameter}mm ${t.toolName}`).join(' → ')}).
-                          Running without a stop means your CNC will{' '}
+                          </strong>
+                          . Running without a stop means your CNC will{' '}
                           <strong className="text-red-200">
                             keep milling with the wrong tool
-                          </strong>!
+                          </strong>
+                          !
                         </>
                       ) : (
                         <>
-                          Your single file will retract to{' '}
-                          <strong className="text-amber-200">Z{toolChangeRetractZ}mm</strong>, stop the spindle,
-                          {toolChangeParkXY ? ' park at X0 Y0,' : ''} and emit{' '}
+                          Retracts to{' '}
+                          <strong className="text-amber-200">Z{toolChangeRetractZ}mm</strong>, stops spindle,
+                          {toolChangeParkXY ? ' parks at X0 Y0,' : ''} and emits{' '}
                           <code className="text-amber-200 font-mono">
                             {toolChangePolicy === 'm0-pause' ? 'M0' : 'T# M6'}
                           </code>{' '}
@@ -527,23 +800,20 @@ export function ExportModal() {
                   </div>
                 </div>
 
-                {/* Honest Manual-Collet Z-Length Reality Explanation */}
                 <div className="rounded-lg border border-zinc-800 bg-zinc-950/80 p-2.5 text-[11px] text-zinc-300 space-y-1.5">
                   <div className="font-semibold text-amber-300 flex items-center gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    Important for Manual Tool Changers (Collet Routers)
+                    Manual Collet Z-Height Catch
                   </div>
                   <p className="text-zinc-400 leading-relaxed">
-                    When you swap bits by hand in a Makita or ER20 collet, the new bit sticks out a{' '}
-                    <strong className="text-zinc-200">different Z length</strong>. Most hobby controllers{' '}
-                    <strong className="text-zinc-200">cannot re-probe Z0 while paused inside M0</strong> unless you have a dedicated Z-reprobe macro (Duet <code className="text-zinc-300">tfree.g/tpost.g</code>, FluidNC, CNCjs) or depth-stop collars.
+                    Swapping bits by hand changes Z stickout length. Standard GRBL / basic WorkBee jobs{' '}
+                    <strong className="text-zinc-200">cannot re-probe Z0 while paused inside M0</strong> unless you have a Z-reprobe macro (Duet <code className="text-zinc-300">tfree.g/tpost.g</code>, FluidNC, CNCjs) or depth-stop collars.
                   </p>
                   <p className="text-emerald-300/95 font-medium">
-                    Safest workflow: Export Separate Files by Tool → run File 1 → swap bit → re-zero Z0 on stock top (keep X0 Y0!) → run File 2.
+                    Safest workflow: Separate Files by Tool → run File 1 → swap bit → re-zero Z0 (keep X0 Y0!) → run File 2.
                   </p>
                 </div>
 
-                {/* Resolution Options */}
                 <div className="space-y-1.5">
                   <button
                     onClick={() => {
@@ -647,17 +917,187 @@ export function ExportModal() {
             )}
           </div>
 
-          {/* RIGHT COLUMN: Generated Files List + Live G-Code Inspector */}
+          {/* RIGHT COLUMN: Send-to-Machine Delivery Panel (when in Send mode) + Files List + Live G-Code Inspector */}
           <div className="flex-1 min-w-0 flex flex-col overflow-hidden bg-zinc-950">
+            {/* SEND TO MACHINE PANEL (shown prominently at top of right side when in Send mode!) */}
+            {isSendMode && (
+              <div className="border-b border-zinc-800 bg-zinc-900/55 p-4 space-y-3 shrink-0 overflow-y-auto max-h-[48%]">
+                {/* Machine Online Status & Quick Pi URL Check */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/80 p-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+                        isMachineOnline
+                          ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-400'
+                          : 'border-zinc-700 bg-zinc-900 text-zinc-400'
+                      }`}
+                    >
+                      {isMachineOnline ? (
+                        <Wifi className="w-4 h-4" />
+                      ) : (
+                        <WifiOff className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-xs font-bold ${
+                            isMachineOnline ? 'text-emerald-300' : 'text-zinc-200'
+                          }`}
+                        >
+                          {isMachineOnline
+                            ? `${piStatus.controllerName ?? 'Raspberry Pi CNC Bridge'} — ONLINE`
+                            : piStatus.state === 'checking'
+                            ? 'Checking Raspberry Pi / CNC…'
+                            : 'Machine Currently Offline'}
+                        </span>
+                        {isMachineOnline && piStatus.latencyMs && (
+                          <span className="rounded bg-emerald-500/20 border border-emerald-500/40 px-1.5 py-0.5 text-[10px] font-mono text-emerald-300">
+                            {piStatus.latencyMs} ms · {piStatus.machineState ?? 'IDLE'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-zinc-400 truncate mt-0.5">
+                        {isMachineOnline
+                          ? `Ready via ${
+                              piStatus.protocol === 'duet-rrf'
+                                ? 'Direct Duet RRF HTTP'
+                                : 'Raspberry Pi Bridge API'
+                            } (${piConfig.controllerUrl})`
+                          : 'Verify your Pi/WorkBee IP below or stage files into Control Tab Virtual Demo to test now.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 w-full sm:w-auto">
+                    <input
+                      type="text"
+                      value={piConfig.controllerUrl}
+                      onChange={(e) =>
+                        updatePiConfig({ controllerUrl: e.target.value })
+                      }
+                      placeholder="http://workbee-pi.local:8080"
+                      className="flex-1 sm:w-56 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-mono text-zinc-100 focus:border-sky-500 focus:outline-none"
+                    />
+                    <button
+                      onClick={() => void checkPiConnection(false)}
+                      disabled={piStatus.state === 'checking'}
+                      className="flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 cursor-pointer shrink-0 disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${
+                          piStatus.state === 'checking' ? 'animate-spin text-sky-400' : ''
+                        }`}
+                      />
+                      Check
+                    </button>
+                  </div>
+                </div>
+
+                {/* Delivery Method Choice: CNC SD Storage (via Pi) vs Pi Live Streaming */}
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    2. Choose How the Pi Runs the File(s) on Your CNC
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    <button
+                      onClick={() => {
+                        setTransferTarget('controller-sd');
+                        updatePiConfig({ defaultTransferTarget: 'controller-sd' });
+                      }}
+                      className={`text-left rounded-xl border p-3 transition-all cursor-pointer ${
+                        transferTarget === 'controller-sd'
+                          ? 'border-emerald-500 bg-emerald-500/12 ring-1 ring-emerald-500/30'
+                          : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 text-xs font-bold text-zinc-100">
+                          <HardDriveUpload className="w-4 h-4 text-emerald-400" />
+                          Offload to CNC Storage (SD Card)
+                        </span>
+                        <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-300">
+                          Most Reliable
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-zinc-400 leading-snug">
+                        Pi transfers `.nc` file(s) onto the CNC controller&apos;s own SD card (<code className="text-zinc-300">/gcodes/</code> on Duet / FluidNC). Zero USB or Wi-Fi drop risk — start directly on the machine or from Control!
+                      </p>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setTransferTarget('pi-stream');
+                        updatePiConfig({ defaultTransferTarget: 'pi-stream' });
+                      }}
+                      className={`text-left rounded-xl border p-3 transition-all cursor-pointer ${
+                        transferTarget === 'pi-stream'
+                          ? 'border-sky-500 bg-sky-500/12 ring-1 ring-sky-500/30'
+                          : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 text-xs font-bold text-zinc-100">
+                          <Cpu className="w-4 h-4 text-sky-400" />
+                          Queue on Pi &amp; Run Live
+                        </span>
+                        <span className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-sky-300">
+                          Any USB CNC
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-zinc-400 leading-snug">
+                        Saves `.nc` file(s) locally on the Raspberry Pi so the Pi streams them over short shielded USB (works with GRBL / BlackBox / Duet) while you monitor cameras in Control.
+                      </p>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live Transfer Result Banner */}
+                {transferBanner && (
+                  <div
+                    className={`rounded-xl border p-3 flex flex-wrap items-center justify-between gap-2.5 text-xs ${
+                      transferBanner.tone === 'emerald'
+                        ? 'border-emerald-500/50 bg-emerald-950/35 text-emerald-200'
+                        : transferBanner.tone === 'amber'
+                        ? 'border-amber-500/50 bg-amber-950/35 text-amber-200'
+                        : 'border-red-500/50 bg-red-950/35 text-red-200'
+                    }`}
+                  >
+                    <div className="space-y-0.5 flex-1 min-w-[200px]">
+                      <div className="font-bold">{transferBanner.title}</div>
+                      <div className="text-[11px] opacity-90">
+                        {transferBanner.detail}
+                      </div>
+                    </div>
+                    {transferBanner.canOpenControl && (
+                      <button
+                        onClick={() => {
+                          setOpen(false);
+                          setActiveWorkspace('control');
+                        }}
+                        className="flex items-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-xs px-3 py-1.5 cursor-pointer shrink-0"
+                      >
+                        <Radio className="w-3.5 h-3.5" />
+                        Open Control Tab
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Generated Files Strip */}
-            <div className="border-b border-zinc-800 bg-zinc-900/40 p-3.5 space-y-2 shrink-0 max-h-[240px] overflow-y-auto">
+            <div className="border-b border-zinc-800 bg-zinc-900/35 p-3.5 space-y-2 shrink-0 max-h-[220px] overflow-y-auto">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                  2. Files to Export ({exportFiles.length})
+                  {isSendMode
+                    ? `3. Files Ready to Send (${exportFiles.length})`
+                    : `2. Files to Export (${exportFiles.length})`}
                 </span>
                 {exportFiles.length > 1 && (
                   <span className="text-[10px] text-zinc-400">
-                    Click any file to inspect its G-code or download individually
+                    Click any file to inspect its G-code
                   </span>
                 )}
               </div>
@@ -670,6 +1110,7 @@ export function ExportModal() {
                 <div className="space-y-1.5">
                   {exportFiles.map((file) => {
                     const isSelected = activeFile?.id === file.id;
+                    const tx = transferStates.find((t) => t.fileId === file.id);
                     return (
                       <div
                         key={file.id}
@@ -700,6 +1141,27 @@ export function ExportModal() {
                                     }`}
                               </span>
                             )}
+                            {tx && (
+                              <span
+                                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-semibold shrink-0 ${
+                                  tx.state === 'done'
+                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    : tx.state === 'uploading'
+                                    ? 'bg-sky-500/20 text-sky-300'
+                                    : tx.state === 'error'
+                                    ? 'bg-red-500/20 text-red-300'
+                                    : 'bg-zinc-800 text-zinc-400'
+                                }`}
+                              >
+                                {tx.state === 'uploading' && (
+                                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                )}
+                                {tx.state === 'done' && (
+                                  <Check className="w-2.5 h-2.5" />
+                                )}
+                                {tx.message}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[10px] text-zinc-400 truncate mt-0.5">
                             {file.title} · {file.subtitle}
@@ -716,17 +1178,19 @@ export function ExportModal() {
                               {(file.sizeBytes / 1024).toFixed(1)} KB
                             </div>
                           </div>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDownloadSingle(file);
-                            }}
-                            className="flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 hover:bg-emerald-500 hover:text-zinc-950 hover:border-emerald-400 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 transition-colors cursor-pointer"
-                            title={`Download ${file.filename}`}
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            .nc
-                          </button>
+                          {!isSendMode && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDownloadSingle(file);
+                              }}
+                              className="flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 hover:bg-emerald-500 hover:text-zinc-950 hover:border-emerald-400 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 transition-colors cursor-pointer"
+                              title={`Download ${file.filename}`}
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              .nc
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -803,25 +1267,37 @@ export function ExportModal() {
           </div>
         </div>
 
-        {/* Bottom Primary Export Action Bar */}
+        {/* Bottom Primary Action Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800 bg-zinc-900/75 px-5 py-3 shrink-0">
           <div className="text-xs text-zinc-400">
             {exportFiles.length === 0 ? (
-              'Select operations to export'
+              'Select operations to continue'
+            ) : isSendMode ? (
+              <span>
+                CNC Safety: Files are uploaded ready-to-run —{' '}
+                <strong className="text-zinc-200">
+                  verify clamps &amp; Work Zero before starting
+                </strong>
+              </span>
             ) : exportFiles.length === 1 ? (
               <span>
-                Ready to export <strong className="text-zinc-100 font-mono">{exportFiles[0].filename}</strong>
+                Ready to export{' '}
+                <strong className="text-zinc-100 font-mono">
+                  {exportFiles[0].filename}
+                </strong>
               </span>
             ) : (
               <span>
                 Ready to export{' '}
-                <strong className="text-zinc-100">{exportFiles.length} separate .nc files</strong>{' '}
+                <strong className="text-zinc-100">
+                  {exportFiles.length} separate .nc files
+                </strong>{' '}
                 (safe manual tool changes)
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setOpen(false)}
               className="rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 px-3.5 py-2 text-xs font-medium text-zinc-300 cursor-pointer"
@@ -829,24 +1305,65 @@ export function ExportModal() {
               Close
             </button>
 
-            {exportFiles.length <= 1 ? (
+            {isUnsafeContinuousMultiTool ? (
+              <button
+                onClick={() => setShowMultiToolGuard(true)}
+                className="flex items-center gap-1.5 rounded-lg bg-red-500 hover:bg-red-400 px-4 py-2 text-xs font-bold text-zinc-950 transition-colors cursor-pointer"
+              >
+                <AlertOctagon className="w-4 h-4" />
+                Resolve Multi-Tool Warning…
+              </button>
+            ) : isSendMode ? (
+              <>
+                {!isMachineOnline && (
+                  <button
+                    onClick={handleStageVirtualDemo}
+                    disabled={exportFiles.length === 0 || isSending}
+                    className="flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-3.5 py-2 text-xs font-semibold text-sky-300 cursor-pointer transition-colors disabled:opacity-40"
+                    title="Load all files into the Control workspace's Virtual Demo queue to preview running them"
+                  >
+                    <Radio className="w-3.5 h-3.5" />
+                    Stage in Control Tab (Demo)
+                  </button>
+                )}
+
+                <button
+                  onClick={() => void handleSendToLiveMachine()}
+                  disabled={exportFiles.length === 0 || isSending}
+                  className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 ${
+                    isMachineOnline
+                      ? 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950 shadow-sm'
+                      : 'border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-100'
+                  }`}
+                >
+                  {isSending ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : transferTarget === 'controller-sd' ? (
+                    <HardDriveUpload className="w-4 h-4" />
+                  ) : (
+                    <Send className="w-4 h-4" />
+                  )}
+                  {isSending
+                    ? 'Sending to Machine…'
+                    : isMachineOnline
+                    ? transferTarget === 'controller-sd'
+                      ? `Send ${exportFiles.length} File${
+                          exportFiles.length === 1 ? '' : 's'
+                        } to CNC Storage (SD)`
+                      : `Send ${exportFiles.length} File${
+                          exportFiles.length === 1 ? '' : 's'
+                        } to Raspberry Pi`
+                    : 'Retry Pi Connection & Send'}
+                </button>
+              </>
+            ) : exportFiles.length <= 1 ? (
               <button
                 onClick={() => activeFile && handleDownloadSingle(activeFile)}
                 disabled={!activeFile}
-                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 ${
-                  isUnsafeContinuousMultiTool
-                    ? 'bg-red-500 hover:bg-red-400 text-zinc-950'
-                    : 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950'
-                }`}
+                className="flex items-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-4 py-2 text-xs font-bold text-zinc-950 transition-colors cursor-pointer disabled:opacity-40"
               >
-                {isUnsafeContinuousMultiTool ? (
-                  <AlertOctagon className="w-4 h-4" />
-                ) : (
-                  <Download className="w-4 h-4" />
-                )}
-                {isUnsafeContinuousMultiTool
-                  ? 'Resolve Multi-Tool Warning…'
-                  : 'Download .nc File'}
+                <Download className="w-4 h-4" />
+                Download .nc File
               </button>
             ) : (
               <>
@@ -869,7 +1386,7 @@ export function ExportModal() {
           </div>
         </div>
 
-        {/* MULTI-TOOL SAFETY GUARD POPUP DIALOG (when selecting Full One-Go or downloading unpaused multi-tool) */}
+        {/* MULTI-TOOL SAFETY GUARD POPUP DIALOG */}
         {showMultiToolGuard && activeBundleTools.hasMultipleTools && (
           <div
             className="absolute inset-0 z-30 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4"
@@ -888,7 +1405,7 @@ export function ExportModal() {
                     Hold On! You Have {activeBundleTools.distinctTools.length} Different Tools in This Job
                   </h3>
                   <p className="text-xs text-red-200/80 mt-0.5">
-                    You shouldn’t run this as one continuous file — your CNC could end up milling with the wrong tool!
+                    You shouldn&apos;t run this as one continuous file — your CNC could end up milling with the wrong tool!
                   </p>
                 </div>
                 <button
@@ -900,7 +1417,6 @@ export function ExportModal() {
               </div>
 
               <div className="p-5 space-y-4 text-xs">
-                {/* Tools List */}
                 <div className="space-y-1.5">
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                     Tools Detected in Export Order:
@@ -912,14 +1428,17 @@ export function ExportModal() {
                         className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 font-mono text-[11px] text-zinc-100"
                       >
                         <span className="text-amber-400 font-bold">T{i + 1}</span>
-                        <span>Ø{t.toolDiameter}mm {t.toolName}</span>
-                        <span className="text-zinc-500">({t.opCount} op{t.opCount === 1 ? '' : 's'})</span>
+                        <span>
+                          Ø{t.toolDiameter}mm {t.toolName}
+                        </span>
+                        <span className="text-zinc-500">
+                          ({t.opCount} op{t.opCount === 1 ? '' : 's'})
+                        </span>
                       </span>
                     ))}
                   </div>
                 </div>
 
-                {/* Plain-English Manual Tool Change Guide */}
                 <div className="rounded-xl border border-amber-500/35 bg-amber-950/20 p-3.5 space-y-2 text-[11px] leading-relaxed text-zinc-300">
                   <div className="font-semibold text-amber-300">
                     Can you use a Tool-Change Pause (`M0`) in one file on a manual router?
@@ -931,11 +1450,10 @@ export function ExportModal() {
                     <strong className="text-red-300">The Catch:</strong> On a manual collet router (Makita / ER20), every new bit sticks out a different Z length. Standard GRBL / basic WorkBee jobs <strong>don&apos;t let you re-probe Z0 while paused inside M0</strong> — so unless you have a Z-reprobe macro (Duet <code className="text-zinc-200">tfree.g/tpost.g</code>, FluidNC, CNCjs) or depth-stop collars, resuming after <code className="text-amber-200">M0</code> will cut at the wrong depth!
                   </p>
                   <p className="text-emerald-300 font-medium">
-                    Recommendation: Export Separate Files by Tool — swap bits &amp; re-zero Z0 safely between files while keeping X0 Y0 untouched.
+                    Recommendation: Separate Files by Tool — swap bits &amp; re-zero Z0 safely between files while keeping X0 Y0 untouched.
                   </p>
                 </div>
 
-                {/* Safe Action Choices */}
                 <div className="space-y-2">
                   <button
                     onClick={() => {
@@ -947,7 +1465,7 @@ export function ExportModal() {
                   >
                     <span className="flex items-center gap-2">
                       <Archive className="w-4 h-4" />
-                      Export Separate Files by Tool (Recommended)
+                      Switch to Separate Files by Tool (Recommended)
                     </span>
                     <span className="rounded bg-zinc-950/20 px-2 py-0.5 text-[10px]">
                       {fullAnalysis.consecutiveGroupCount} files
@@ -964,7 +1482,7 @@ export function ExportModal() {
                   >
                     <span className="flex items-center gap-2">
                       <Files className="w-4 h-4 text-sky-400" />
-                      Export Every Operation as Separate File
+                      Switch to Every Operation as Separate File
                     </span>
                     <span className="rounded bg-sky-500/20 px-2 py-0.5 text-[10px]">
                       {allToolpaths.length} files
