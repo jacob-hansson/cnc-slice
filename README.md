@@ -28,3 +28,7 @@ npm run dev
 ```
 
 Open the local URL printed by Vite.
+
+## Hardware & Raspberry Pi Setup
+
+See **[HARDWARE_SETUP.md](./HARDWARE_SETUP.md)** for the full WorkBee 1500×1000 + Raspberry Pi 4B/5 + dual camera + 2.2 kW VFD parts list, EMI/shielding notes, and port layout.
