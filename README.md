@@ -29,6 +29,8 @@ npm run dev
 
 Open the local URL printed by Vite.
 
-## Hardware & Raspberry Pi Setup
+## Documentation
 
-See **[HARDWARE_SETUP.md](./HARDWARE_SETUP.md)** for the full WorkBee 1500×1000 + Raspberry Pi 4B/5 + dual camera + 2.2 kW VFD parts list, EMI/shielding notes, and port layout.
+- **[HELP.md](./HELP.md)** — Getting started guide, 4-stage workflow walkthrough (`Import → Stock → Slice → Control`), tool/material setup & FAQ.
+- **[WORKINGS.md](./WORKINGS.md)** — How the 2.5D slicer, local Work Zero vs. virtual bed placement, toolpaths, and 3D Stock Removal Simulator work under the hood and on a real WorkBee CNC.
+- **[HARDWARE_SETUP.md](./HARDWARE_SETUP.md)** — WorkBee 1500×1000 + Raspberry Pi 4B/5 + dual camera + 2.2 kW VFD parts list, EMI/shielding notes, and port layout.
