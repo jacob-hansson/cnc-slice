@@ -3,7 +3,7 @@ import { SidebarLeft } from './components/SidebarLeft';
 import { SidebarRight } from './components/SidebarRight';
 import { Viewport3D } from './components/Viewport3D';
 import { StatusBar } from './components/StatusBar';
-import { GcodeModal } from './components/GcodeModal';
+import { ExportModal } from './components/ExportModal';
 import { ImportOrientView } from './components/ImportOrientView';
 import { StockSetupView } from './components/StockSetupView';
 import { ToolLibraryView } from './components/ToolLibraryView';
@@ -39,7 +39,7 @@ export default function App() {
         </main>
       )}
       <StatusBar />
-      <GcodeModal />
+      <ExportModal />
       <MissingProfileModal />
     </div>
   );

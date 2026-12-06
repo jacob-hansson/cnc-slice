@@ -412,6 +412,8 @@ export interface CncState {
   simProgress: number;
   simPlaying: boolean;
   simSpeed: number;
+  /** Per-operation visibility toggles for 3D toolpath & stock simulation inspection (does NOT disable G-code export) */
+  hiddenOpIds: Record<string, true>;
   cameraCommand: { preset: CameraPreset; seq: number };
   loadingMessage: string | null;
   errorMessage: string | null;
@@ -504,6 +506,9 @@ export interface CncState {
   setSimProgress: (p: number) => void;
   setSimPlaying: (playing: boolean) => void;
   setSimSpeed: (speed: number) => void;
+  toggleOpVisibility: (opId: string) => void;
+  soloOpVisibility: (opId: string) => void;
+  showAllOps: () => void;
 }
 
 const savedLib = loadSavedLibrary();
@@ -612,6 +617,7 @@ export const useCncStore = create<CncState>((set, get) => ({
   simProgress: 1,
   simPlaying: false,
   simSpeed: 5,
+  hiddenOpIds: {},
   cameraCommand: { preset: 'stock', seq: 0 },
   loadingMessage: null,
   errorMessage: null,
@@ -1624,4 +1630,32 @@ export const useCncStore = create<CncState>((set, get) => ({
   setSimProgress: (p) => set({ simProgress: Math.max(0, Math.min(1, p)) }),
   setSimPlaying: (playing) => set({ simPlaying: playing }),
   setSimSpeed: (speed) => set({ simSpeed: speed }),
+  toggleOpVisibility: (opId) =>
+    set((state) => {
+      const next = { ...state.hiddenOpIds };
+      if (next[opId]) {
+        delete next[opId];
+      } else {
+        next[opId] = true;
+      }
+      return { hiddenOpIds: next };
+    }),
+  soloOpVisibility: (opId) =>
+    set((state) => {
+      const enabledIds = (state.sliceResult?.toolpaths ?? []).map((t) => t.operationId);
+      const otherIds = enabledIds.filter((id) => id !== opId);
+      const alreadySolo =
+        !state.hiddenOpIds[opId] &&
+        otherIds.length > 0 &&
+        otherIds.every((id) => Boolean(state.hiddenOpIds[id]));
+      if (alreadySolo) {
+        return { hiddenOpIds: {} };
+      }
+      const next: Record<string, true> = {};
+      for (const id of otherIds) {
+        next[id] = true;
+      }
+      return { hiddenOpIds: next };
+    }),
+  showAllOps: () => set({ hiddenOpIds: {} }),
 }));

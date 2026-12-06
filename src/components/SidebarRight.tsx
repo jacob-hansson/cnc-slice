@@ -4,8 +4,9 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Code2,
   Download,
+  Eye,
+  EyeOff,
   Link2,
   MousePointerClick,
   Plus,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import { approvalKey, useCncStore } from '../store/useCncStore';
 import { getToolMaterialStatus } from '../cam/autoSlice';
+import { analyzeToolUsage } from '../cam/exportPlanner';
 import { stitchSelectedEdges } from '../cam/edgeExtractor';
 import { MaterialSwatchIcon } from './MaterialSwatchIcon';
 import { NumericInput } from './NumericInput';
@@ -53,7 +55,6 @@ export function SidebarRight() {
 
   const camMode = useCncStore((s) => s.camMode);
   const setCamMode = useCncStore((s) => s.setCamMode);
-  const part = useCncStore((s) => s.part);
   const tools = useCncStore((s) => s.tools);
   const materials = useCncStore((s) => s.materials);
   const presets = useCncStore((s) => s.presets);
@@ -67,6 +68,7 @@ export function SidebarRight() {
   const chamferToolId = useCncStore((s) => s.chamferToolId);
   const sliceResult = useCncStore((s) => s.sliceResult);
   const selectedOpId = useCncStore((s) => s.selectedOpId);
+  const hiddenOpIds = useCncStore((s) => s.hiddenOpIds);
   const pickingOpId = useCncStore((s) => s.pickingOpId);
   const pickChainMode = useCncStore((s) => s.pickChainMode);
 
@@ -81,6 +83,7 @@ export function SidebarRight() {
   const moveOperation = useCncStore((s) => s.moveOperation);
   const clearAllOperations = useCncStore((s) => s.clearAllOperations);
   const setSelectedOpId = useCncStore((s) => s.setSelectedOpId);
+  const toggleOpVisibility = useCncStore((s) => s.toggleOpVisibility);
   const setShowGcodeModal = useCncStore((s) => s.setShowGcodeModal);
   const openToolMaterialConfig = useCncStore((s) => s.openToolMaterialConfig);
   const setMissingProfilePrompt = useCncStore((s) => s.setMissingProfilePrompt);
@@ -119,7 +122,9 @@ export function SidebarRight() {
     return `${icon} Ø${t.diameter} ${t.name}`;
   };
 
-  const handleDownloadGcode = () => {
+  const toolAnalysis = analyzeToolUsage(sliceResult?.toolpaths ?? []);
+
+  const handleOpenExportPage = () => {
     if (!sliceResult) return;
     const unconfirmedOpTools = Array.from(
       new Set(
@@ -143,16 +148,7 @@ export function SidebarRight() {
       return;
     }
 
-    const baseName = (part?.name ?? 'cnc_slice')
-      .replace(/\.[^.]+$/, '')
-      .replace(/[^a-zA-Z0-9_-]+/g, '_');
-    const blob = new Blob([sliceResult.gcode], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${baseName}_workbee.nc`;
-    a.click();
-    URL.revokeObjectURL(url);
+    setShowGcodeModal(true);
   };
 
   return (
@@ -416,6 +412,7 @@ export function SidebarRight() {
             const isExpanded = expandedOpId === op.id;
             const isSelected = selectedOpId === op.id;
             const isPickingThis = pickingOpId === op.id;
+            const isHiddenInSim = Boolean(hiddenOpIds[op.id]);
 
             return (
               <div
@@ -428,7 +425,7 @@ export function SidebarRight() {
                     : isSelected
                     ? 'border-sky-500/60 bg-zinc-900/95'
                     : 'border-zinc-800/90 bg-zinc-900/55'
-                }`}
+                } ${isHiddenInSim ? 'opacity-65' : ''}`}
               >
                 <div
                   className="flex items-center gap-2 p-2.5 cursor-pointer"
@@ -446,6 +443,7 @@ export function SidebarRight() {
                       updateOperation(op.id, { enabled: e.target.checked })
                     }
                     className="accent-sky-400 cursor-pointer"
+                    title="Enable/disable operation for slicing & G-code export"
                   />
 
                   <div className="flex-1 min-w-0">
@@ -461,6 +459,11 @@ export function SidebarRight() {
                       {op.geometryMode === 'manual' && (
                         <span className="rounded bg-sky-500/20 px-1 py-0.2 text-[9px] text-sky-300 shrink-0">
                           3D Pick
+                        </span>
+                      )}
+                      {isHiddenInSim && op.enabled && (
+                        <span className="rounded bg-zinc-800 px-1 py-0.2 text-[9px] text-zinc-400 shrink-0">
+                          Hidden
                         </span>
                       )}
                     </div>
@@ -505,11 +508,32 @@ export function SidebarRight() {
                       )}
                   </div>
 
-                  {/* Reorder & Delete */}
+                  {/* Visibility, Reorder & Delete */}
                   <div
                     className="flex items-center gap-0.5"
                     onClick={(e) => e.stopPropagation()}
                   >
+                    {op.enabled && (
+                      <button
+                        onClick={() => toggleOpVisibility(op.id)}
+                        className={`p-1 cursor-pointer transition-colors ${
+                          isHiddenInSim
+                            ? 'text-amber-400 hover:text-amber-300'
+                            : 'text-zinc-400 hover:text-sky-300'
+                        }`}
+                        title={
+                          isHiddenInSim
+                            ? 'Show in Stock Sim & 3D Toolpaths'
+                            : 'Hide in Stock Sim & 3D Toolpaths (still exported)'
+                        }
+                      >
+                        {isHiddenInSim ? (
+                          <EyeOff className="w-3.5 h-3.5" />
+                        ) : (
+                          <Eye className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    )}
                     <button
                       onClick={() => moveOperation(op.id, -1)}
                       disabled={idx === 0}
@@ -579,24 +603,33 @@ export function SidebarRight() {
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 pt-1">
-          <button
-            onClick={() => setShowGcodeModal(true)}
-            disabled={!sliceResult || sliceResult.totalMoves === 0}
-            className="flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 text-zinc-200 text-xs font-medium py-2 px-2.5 transition-colors cursor-pointer"
+        <div className="flex items-center justify-between text-[11px] font-mono">
+          <span className="text-zinc-400">Tools Required</span>
+          <span
+            className={
+              toolAnalysis.hasMultipleTools
+                ? 'text-amber-300 font-semibold'
+                : 'text-emerald-400 font-semibold'
+            }
           >
-            <Code2 className="w-3.5 h-3.5" />
-            View G-Code
-          </button>
-          <button
-            onClick={handleDownloadGcode}
-            disabled={!sliceResult || sliceResult.totalMoves === 0}
-            className="flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-zinc-950 text-xs font-semibold py-2 px-2.5 transition-colors cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export .nc
-          </button>
+            {toolAnalysis.distinctTools.length} tool
+            {toolAnalysis.distinctTools.length === 1 ? '' : 's'}
+            {toolAnalysis.toolChangeCount > 0
+              ? ` (${toolAnalysis.toolChangeCount} swap${
+                  toolAnalysis.toolChangeCount === 1 ? '' : 's'
+                })`
+              : ''}
+          </span>
         </div>
+
+        <button
+          onClick={handleOpenExportPage}
+          disabled={!sliceResult || sliceResult.totalMoves === 0}
+          className="w-full flex items-center justify-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-zinc-950 text-xs font-bold py-2.5 px-3 transition-colors cursor-pointer shadow-sm"
+        >
+          <Download className="w-4 h-4" />
+          Export G-Code (.nc)…
+        </button>
       </div>
     </aside>
   );

@@ -107,13 +107,17 @@ When slicing an operation with a given `(Tool, Material, Operation)`, CNC Slice 
 - For every cutting move `(A → B)`, computes the **exact continuous 2D capsule distance** from every covered grid cell to segment `AB`, interpolates the cutter tip height $z_{\text{tip}}(t)$, and subtracts the exact analytic cutter shape $z_{\text{tool}}(r)$ (flat, ball nose, bull nose, conical chamfer/V-bit, tapered, concave roundover, drill point).
 - **Smooth Circular Walls:** Computes **3×3 Sobel gradient normals** across the carved heightfield and splits boundary quads along the iso-height diagonal—so circular bolt holes, bearing pockets, and 45° golden chamfer bevels shade cleanly without blocky staircase artifacts.
 - **See-Through Through-Cuts:** Quads cut completely down to the spoilboard (`≤ 0.08 mm`) are omitted from the mesh index buffer so through-holes and the separated outer cutout visually open straight down to the MDF spoilboard while leaving holding tabs visibly solid.
+- **Per-Operation Inspection & Color-Coded Timeline (`src/cam/simTimeline.ts`):** Each operation's visibility can be toggled (`hiddenOpIds`) independently of its G-code `enabled` flag, dynamically rebuilding the synchronized heightfield and timeline segments with operation boundary lines and tool-change wrench markers.
 
 ---
 
-## 8. WorkBee G-Code Dialect (`src/cam/gcodeGenerator.ts`)
+## 8. WorkBee G-Code Dialect & Manual Tool-Change Export (`src/cam/gcodeGenerator.ts`, `src/cam/exportPlanner.ts`)
 
 Generated `.nc` files target **Ooznest WorkBee (Duet RepRapFirmware)** and **GRBL / BlackBox** controllers:
 - `G21` (millimeters), `G90` (absolute coordinates), `(parentheses comments)`, explicit `X Y Z F` moves.
 - **Manual Router Mode (Makita):** Omits `M3`/`M5` and prints `(MANUAL ROUTER: Set spindle ON to ~18000 RPM)`.
 - **VFD / PWM Spindle Mode (G-Penny 2.2 kW):** Emits `M3 S<rpm>`, spin-up dwell `G4 P<sec>`, and `M5` before tool changes and program end.
-- **Multi-Tool Safety:** Whenever two operations use different tools, CNC Slice retracts to `Safe Z`, stops the VFD spindle (if enabled), prints `(TOOL CHANGE: Load <tool> and re-probe Z0)`, and emits `M0` pause.
+- **Manual Tool-Change Safety & Multi-File Export:**
+  - **Why separate files by tool are safest on manual routers:** Swapping an endmill in a manual collet (Makita / ER20) changes the bit's Z stickout height. Standard GRBL / basic Duet jobs do not allow re-probing `Z0` while paused inside `M0` unless a custom tool-length sensor or pause/re-probe macro (`tfree.g`/`tpost.g`, FluidNC, CNCjs) is configured.
+  - CNC Slice's **Export Page** defaults multi-tool jobs to **Separate Files by Tool** (plus **Individual File per Operation**, **Specific Toolpaths**, and **`.zip` bundle** export), so you keep `X0, Y0` fixed on the machine and simply re-zero `Z0` on the stock top between `.nc` files.
+  - Selecting **Full Job in One File** with multiple tools raises a mandatory **Multi-Tool Safety Warning** blocking accidental unpaused multi-tool output, offering one-click switching to separate files or inserting a configurable **`M0` Pause + Retract Z + X0/Y0 Park** (or `T# M6` macro).

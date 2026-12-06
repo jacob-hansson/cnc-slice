@@ -12,7 +12,6 @@ export function MissingProfileModal() {
   const prompt = useCncStore((s) => s.missingProfilePrompt);
   const materials = useCncStore((s) => s.materials);
   const tools = useCncStore((s) => s.tools);
-  const part = useCncStore((s) => s.part);
 
   const setMissingProfilePrompt = useCncStore((s) => s.setMissingProfilePrompt);
   const approveMaterialDefaultsForTools = useCncStore(
@@ -23,6 +22,7 @@ export function MissingProfileModal() {
   );
   const runAutoSlice = useCncStore((s) => s.runAutoSlice);
   const openToolMaterialConfig = useCncStore((s) => s.openToolMaterialConfig);
+  const setShowGcodeModal = useCncStore((s) => s.setShowGcodeModal);
 
   if (!prompt) return null;
 
@@ -34,20 +34,9 @@ export function MissingProfileModal() {
 
   if (missingTools.length === 0) return null;
 
-  const triggerDownloadIfNeeded = () => {
+  const openExportIfNeeded = () => {
     if (!prompt.triggerExportAfter) return;
-    const sliceResult = useCncStore.getState().sliceResult;
-    if (!sliceResult) return;
-    const baseName = (part?.name ?? 'cnc_slice')
-      .replace(/\.[^.]+$/, '')
-      .replace(/[^a-zA-Z0-9_-]+/g, '_');
-    const blob = new Blob([sliceResult.gcode], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${baseName}_workbee.nc`;
-    a.click();
-    URL.revokeObjectURL(url);
+    setShowGcodeModal(true);
   };
 
   const handleUseDefaults = () => {
@@ -55,7 +44,7 @@ export function MissingProfileModal() {
     if (prompt.reason === 'auto-slice') {
       runAutoSlice(true);
     }
-    triggerDownloadIfNeeded();
+    openExportIfNeeded();
   };
 
   const handleSaveDefaultsToTools = () => {
@@ -63,7 +52,7 @@ export function MissingProfileModal() {
     if (prompt.reason === 'auto-slice') {
       runAutoSlice(true);
     }
-    triggerDownloadIfNeeded();
+    openExportIfNeeded();
   };
 
   return (

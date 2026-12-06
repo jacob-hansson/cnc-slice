@@ -6,20 +6,12 @@ import {
   useCncStore,
 } from '../store/useCncStore';
 import { computeWcsTransform } from '../cam/toolpathEngine';
-import {
-  OP_TAG_CODE,
-  StockHeightfieldSim,
-  type SimMoveItem,
-} from '../cam/stockSimulator';
-
-interface TimedSimItem extends SimMoveItem {
-  cumTime: number;
-  duration: number;
-}
+import { StockHeightfieldSim } from '../cam/stockSimulator';
+import { buildSimTimeline, findActiveAtProgress } from '../cam/simTimeline';
 
 /**
  * Renders the Fusion 360–style live carved 3D stock billet right on the WorkBee bed,
- * synchronized with the simulator playback scrubber!
+ * synchronized with the simulator playback scrubber and per-operation visibility toggles!
  */
 export function StockSimulationMesh() {
   const showStockSim = useCncStore((s) => s.showStockSim);
@@ -27,6 +19,7 @@ export function StockSimulationMesh() {
   const simHighRes = useCncStore((s) => s.simHighRes);
   const simProgress = useCncStore((s) => s.simProgress);
   const simPlaying = useCncStore((s) => s.simPlaying);
+  const hiddenOpIds = useCncStore((s) => s.hiddenOpIds);
   const sliceResult = useCncStore((s) => s.sliceResult);
 
   const machines = useCncStore((s) => s.machines);
@@ -47,36 +40,13 @@ export function StockSimulationMesh() {
     [machine, stock, stockDims, partSize, placement]
   );
 
-  // Build timed move items (same timing model as ToolpathViewer so cutter & stock stay locked in sync!)
-  const { items, totalDuration } = useMemo(() => {
-    if (!sliceResult) return { items: [] as TimedSimItem[], totalDuration: 0 };
-    const list: TimedSimItem[] = [];
-    let t = 0;
-    for (const tp of sliceResult.toolpaths) {
-      const tool = tools.find((tl) => tl.id === tp.toolId) ?? tools[0];
-      const opTag = OP_TAG_CODE[tp.operationType] ?? 2;
-      for (const m of tp.moves) {
-        const len = Math.hypot(
-          m.to[0] - m.from[0],
-          m.to[1] - m.from[1],
-          m.to[2] - m.from[2]
-        );
-        const speedMmSec = (m.kind === 'rapid' ? 3000 : Math.max(50, m.feedRate)) / 60;
-        const dur = len / speedMmSec;
-        list.push({
-          move: m,
-          tool,
-          opTag,
-          cumTime: t,
-          duration: dur,
-        });
-        t += dur;
-      }
-    }
-    return { items: list, totalDuration: Math.max(t, 0.001) };
-  }, [sliceResult, tools]);
+  // Build synchronized timeline (shared with ToolpathViewer & SimulatorBar) respecting hiddenOpIds
+  const timeline = useMemo(
+    () => buildSimTimeline(sliceResult, tools, hiddenOpIds),
+    [sliceResult, tools, hiddenOpIds]
+  );
 
-  // Create fresh heightfield simulator whenever stock dims, resolution, or slice changes
+  // Create fresh heightfield simulator whenever stock dims, resolution, slice, or visible op set changes
   const sim = useMemo(() => {
     if (!showStockSim) return null;
     return new StockHeightfieldSim(
@@ -92,6 +62,7 @@ export function StockSimulationMesh() {
     stockDims.thickness,
     simHighRes,
     sliceResult,
+    hiddenOpIds,
   ]);
 
   const [geometry, setGeometry] = useState<THREE.BufferGeometry | null>(null);
@@ -113,6 +84,7 @@ export function StockSimulationMesh() {
     }
     lastBuildTimeRef.current = now;
 
+    const { items } = timeline;
     let moveIdx = 0;
     let frac = 0;
     if (items.length > 0) {
@@ -123,20 +95,9 @@ export function StockSimulationMesh() {
         moveIdx = 0;
         frac = 0;
       } else {
-        const targetTime = simProgress * totalDuration;
-        let lo = 0;
-        let hi = items.length - 1;
-        while (lo < hi) {
-          const mid = (lo + hi + 1) >> 1;
-          if (items[mid].cumTime <= targetTime) lo = mid;
-          else hi = mid - 1;
-        }
-        moveIdx = lo;
-        const active = items[lo];
-        frac =
-          active.duration > 1e-6
-            ? Math.max(0, Math.min(1, (targetTime - active.cumTime) / active.duration))
-            : 1;
+        const hit = findActiveAtProgress(timeline, simProgress);
+        moveIdx = hit.moveIndex;
+        frac = hit.moveFrac;
       }
     }
 
@@ -157,8 +118,7 @@ export function StockSimulationMesh() {
   }, [
     showStockSim,
     sim,
-    items,
-    totalDuration,
+    timeline,
     simProgress,
     simPlaying,
     simColorByOp,

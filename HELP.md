@@ -79,14 +79,20 @@ Next to the environments is **`Setup & Library ▾`** (containing **Tools**, **M
   4. For Contours, pick **Outside**, **Inside**, or **Center** tool offset right on the floating HUD, then click **Done**.
 - Click any operation card to expand and fine-tune `RPM`, `Feed`, `Plunge`, `Stepdown (DoC)`, `Stepover (WoC)`, `Ramp °`, `Finish Pass`, `Chamfer Width`, or `Holding Tabs`.
 
-#### C. Simulate Material Removal
+#### C. Simulate Material Removal & Inspect Individual Operations
 - Click **Stock Sim** (in the top bar or bottom simulator bar) to watch the real 3D cutter carve away your stock billet!
-- **Play / Pause / Reset** and scrub the timeline anywhere from `0%` to `100%`.
-- Adjust playback speed with the **continuous slider (`0.1×` → `50×`)** or quick presets (**`0.25×`**, **`0.5×`**, **`1×`**, **`5×`**, **`15×`**, **`40×`**)—sub-1× slow-motion is great for inspecting ramped entries and 45° chamfers.
-- Toggle **Op Colors** (chamfers gleam gold, pockets cyan, bores sky blue), **HD** (extra-sharp `0.39 mm` circular walls), and **Ghost** (translucent CAD overlay to compare carved stock against the original model).
+- **Color-Coded Operation Timeline:** The scrubber bar is split into color-coded segments for each operation (**Emerald** Facing · **Cyan** Pocket · **Sky** Bore · **Purple** Contour · **Gold** Chamfer) with vertical separator ticks and amber wrench markers wherever a **tool swap** occurs. Hover anywhere on the timeline to preview the active operation and timestamp.
+- **Hide / Solo Individual Operations (without disabling export!):** Click the **Eye** icon on any operation chip in the simulator bar (or on any operation card in the right sidebar) to hide that operation from the 3D Stock Sim & toolpaths—for example, hide a **Facing** pass to study a **Pocket** underneath! Click the crosshair icon to **Solo** a single operation, or click any operation chip's name to jump straight to it on the timeline.
+- **Play / Pause / Reset** and adjust speed with the **continuous slider (`0.1×` → `50×`)** or quick presets (**`0.25×`**, **`0.5×`**, **`1×`**, **`5×`**, **`15×`**, **`40×`**)—sub-1× slow-motion is great for inspecting ramped entries and 45° chamfers.
+- Toggle **Op Colors**, **HD** (extra-sharp `0.39 mm` circular walls), and **Ghost** (translucent CAD overlay to compare carved stock against the original model).
 
-#### D. Export G-Code
-- Click **View G-Code** to inspect the raw `.nc` lines or **Export .nc** to download `<partname>_workbee.nc`.
+#### D. Export G-Code (Manual Tool-Change Safe Export Page)
+- Click **Export G-Code (.nc)…** at the bottom of the right sidebar to open the dedicated **Export Page**.
+- Choose how you want to export:
+  1. **Separate Files by Tool *(Recommended for manual tool changers)*:** Groups consecutive operations sharing the same bit into one `.nc` file per tool (`01_..._D6mm.nc`, `02_..._D3.175mm.nc`). Swap bits and **re-probe Z0 on the stock top** (leaving X0 Y0 untouched!) between files.
+  2. **All Operations as Individual Files:** Exports every toolpath as its own numbered `.nc` file (`01_Facing`, `02_Pockets`, etc.)—download them individually or as a single clean **`.zip` bundle**.
+  3. **Specific Toolpath(s) Only:** Check just the single operation (or subset) you want to export.
+  4. **Full Job in One File (One-Go):** Combines everything into a single `.nc` file. If multiple different tools are present, CNC Slice **warns you immediately** so you never accidentally mill with the wrong bit, and lets you switch to separate files or insert an **`M0` Pause + Retract + Park** (or `T# M6` macro) between tools.
 
 ---
 
