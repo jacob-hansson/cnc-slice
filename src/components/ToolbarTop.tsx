@@ -1,16 +1,21 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Box,
+  ChevronDown,
   Cpu,
   Cuboid,
   Eye,
   Focus,
   Layers,
   Moon,
+  Move,
   Package,
   Radio,
   Route,
+  Settings2,
   Sun,
+  Upload,
   Wrench,
 } from 'lucide-react';
 import { useCncStore, type CameraPreset } from '../store/useCncStore';
@@ -23,6 +28,9 @@ const CAMERA_BUTTONS: Array<{ preset: CameraPreset; label: string }> = [
 ];
 
 export function ToolbarTop() {
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const libMenuRef = useRef<HTMLDivElement | null>(null);
+
   const theme = useCncStore((s) => s.theme);
   const toggleTheme = useCncStore((s) => s.toggleTheme);
   const activeWorkspace = useCncStore((s) => s.activeWorkspace);
@@ -36,7 +44,9 @@ export function ToolbarTop() {
   const showStockSim = useCncStore((s) => s.showStockSim);
   const showToolpaths = useCncStore((s) => s.showToolpaths);
   const showRapids = useCncStore((s) => s.showRapids);
+  const stockFreeMoveMode = useCncStore((s) => s.stockFreeMoveMode);
   const toggleDisplay = useCncStore((s) => s.toggleDisplay);
+  const setStockFreeMoveMode = useCncStore((s) => s.setStockFreeMoveMode);
   const triggerCamera = useCncStore((s) => s.triggerCamera);
   const machines = useCncStore((s) => s.machines);
   const activeMachineId = useCncStore((s) => s.activeMachineId);
@@ -44,31 +54,73 @@ export function ToolbarTop() {
   const activeMachine =
     machines.find((m) => m.id === activeMachineId) ?? machines[0];
 
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (libMenuRef.current && !libMenuRef.current.contains(e.target as Node)) {
+        setLibraryOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  const isLibraryTab =
+    activeWorkspace === 'tools' ||
+    activeWorkspace === 'materials' ||
+    activeWorkspace === 'machine';
+
+  const libraryLabel =
+    activeWorkspace === 'tools'
+      ? 'Tools'
+      : activeWorkspace === 'materials'
+      ? 'Materials'
+      : activeWorkspace === 'machine'
+      ? 'Machine'
+      : 'Setup & Library';
+
   return (
     <header className="h-12 shrink-0 border-b border-zinc-800/90 bg-zinc-950/95 px-3.5 flex items-center justify-between gap-2">
-      {/* Brand + Top-level Workspace Tabs */}
+      {/* Left: Brand + TWO Distinct Menus (Environments + Setup/Library hidden in Control!) */}
       <div className="flex items-center gap-3">
-        <div className="flex items-center gap-2">
+        <button
+          onClick={() => setActiveWorkspace('import')}
+          className="flex items-center gap-2 cursor-pointer"
+          title="CNC Slice — Import & Welcome"
+        >
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500/15 border border-sky-500/40 text-sky-400">
             <Cpu className="w-4 h-4" />
           </div>
-          <div className="leading-tight hidden 2xl:block">
+          <div className="leading-tight hidden 2xl:block text-left">
             <div className="flex items-center gap-1.5">
               <span className="font-semibold text-sm tracking-tight text-zinc-100">
                 CNC Slice
               </span>
               <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400">
-                v0.5
+                v0.6
               </span>
             </div>
-            <p className="text-[10px] text-zinc-500 truncate max-w-[180px]">
+            <p className="text-[10px] text-zinc-500 truncate max-w-[170px]">
               {activeMachine.name}
             </p>
           </div>
-        </div>
+        </button>
 
-        {/* Workspace Navigation Bar */}
-        <nav className="flex items-center gap-1 rounded-lg bg-zinc-900 border border-zinc-800 p-1">
+        {/* Menu 1: Environments (Import | Slice | Control) */}
+        <nav
+          aria-label="Environments"
+          className="flex items-center gap-1 rounded-lg bg-zinc-900 border border-zinc-800 p-1"
+        >
+          <button
+            onClick={() => setActiveWorkspace('import')}
+            className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+              activeWorkspace === 'import'
+                ? 'bg-sky-500 text-zinc-950 shadow-xs'
+                : 'text-zinc-400 hover:text-zinc-100'
+            }`}
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Import
+          </button>
           <button
             onClick={() => setActiveWorkspace('slicer')}
             className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
@@ -81,46 +133,6 @@ export function ToolbarTop() {
             Slice
           </button>
           <button
-            onClick={() => setActiveWorkspace('tools')}
-            className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
-              activeWorkspace === 'tools'
-                ? 'bg-sky-500 text-zinc-950 shadow-xs'
-                : 'text-zinc-400 hover:text-zinc-100'
-            }`}
-          >
-            <Wrench className="w-3.5 h-3.5" />
-            Tools
-            <span
-              className={`rounded-full px-1.5 py-0.2 text-[10px] font-mono ${
-                activeWorkspace === 'tools'
-                  ? 'bg-zinc-950/20 text-zinc-950'
-                  : 'bg-zinc-800 text-zinc-400'
-              }`}
-            >
-              {toolsCount}
-            </span>
-          </button>
-          <button
-            onClick={() => setActiveWorkspace('materials')}
-            className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
-              activeWorkspace === 'materials'
-                ? 'bg-amber-500 text-zinc-950 shadow-xs'
-                : 'text-zinc-400 hover:text-zinc-100'
-            }`}
-          >
-            <Package className="w-3.5 h-3.5" />
-            Materials
-            <span
-              className={`rounded-full px-1.5 py-0.2 text-[10px] font-mono ${
-                activeWorkspace === 'materials'
-                  ? 'bg-zinc-950/20 text-zinc-950'
-                  : 'bg-zinc-800 text-zinc-400'
-              }`}
-            >
-              {materialsCount}
-            </span>
-          </button>
-          <button
             onClick={() => setActiveWorkspace('control')}
             className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
               activeWorkspace === 'control'
@@ -129,9 +141,90 @@ export function ToolbarTop() {
             }`}
           >
             <Radio className="w-3.5 h-3.5" />
-            CNC Control
+            Control
           </button>
         </nav>
+
+        {/* Menu 2: Tools, Materials & Machine (HIDDEN in Control environment!) */}
+        {activeWorkspace !== 'control' && (
+          <div ref={libMenuRef} className="relative">
+            <button
+              onClick={() => setLibraryOpen((o) => !o)}
+              className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                isLibraryTab
+                  ? 'border-amber-500/60 bg-amber-500/20 text-amber-300'
+                  : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100'
+              }`}
+            >
+              <Settings2 className="w-3.5 h-3.5" />
+              <span>{libraryLabel}</span>
+              <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+            </button>
+
+            {libraryOpen && (
+              <div className="absolute left-0 top-10 z-50 w-56 rounded-xl border border-zinc-700 bg-zinc-900 p-1.5 shadow-2xl space-y-0.5">
+                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                  CAM Setup & Libraries
+                </div>
+                <button
+                  onClick={() => {
+                    setActiveWorkspace('tools');
+                    setLibraryOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium cursor-pointer transition-colors ${
+                    activeWorkspace === 'tools'
+                      ? 'bg-sky-500/20 text-sky-300'
+                      : 'text-zinc-200 hover:bg-zinc-800'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Wrench className="w-3.5 h-3.5 text-sky-400" />
+                    Tools & Endmills
+                  </span>
+                  <span className="rounded-full bg-zinc-800 px-1.5 py-0.5 text-[10px] font-mono text-zinc-400">
+                    {toolsCount}
+                  </span>
+                </button>
+                <button
+                  onClick={() => {
+                    setActiveWorkspace('materials');
+                    setLibraryOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium cursor-pointer transition-colors ${
+                    activeWorkspace === 'materials'
+                      ? 'bg-amber-500/20 text-amber-300'
+                      : 'text-zinc-200 hover:bg-zinc-800'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Package className="w-3.5 h-3.5 text-amber-400" />
+                    Materials Library
+                  </span>
+                  <span className="rounded-full bg-zinc-800 px-1.5 py-0.5 text-[10px] font-mono text-zinc-400">
+                    {materialsCount}
+                  </span>
+                </button>
+                <button
+                  onClick={() => {
+                    setActiveWorkspace('machine');
+                    setLibraryOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium cursor-pointer transition-colors ${
+                    activeWorkspace === 'machine'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'text-zinc-200 hover:bg-zinc-800'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Cpu className="w-3.5 h-3.5 text-emerald-400" />
+                    Machine Profile
+                  </span>
+                  <span className="text-[10px] text-zinc-500">WorkBee</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Right Side: Slicer Camera/Viewport Controls + Light/Dark Theme Toggle */}
@@ -152,6 +245,13 @@ export function ToolbarTop() {
             </div>
 
             <div className="flex items-center gap-1">
+              <TogglePill
+                active={stockFreeMoveMode}
+                accent="amber"
+                onClick={() => setStockFreeMoveMode(!stockFreeMoveMode)}
+                icon={<Move className="w-3.5 h-3.5" />}
+                label="Move Stock"
+              />
               <TogglePill
                 active={showStockSim}
                 accent="amber"

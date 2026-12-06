@@ -16,6 +16,7 @@ import { PartMesh } from './PartMesh';
 import { ToolpathViewer } from './ToolpathViewer';
 import { EdgePickerOverlay } from './EdgePickerOverlay';
 import { EdgePickerHud } from './EdgePickerHud';
+import { StockMoveGizmo, StockMoveHud } from './StockMoveGizmo';
 import { SimulatorBar } from './SimulatorBar';
 
 // Enforce native CNC Z-Up coordinate system globally in Three.js
@@ -30,6 +31,7 @@ function CameraRig() {
   const stock = useCncStore((s) => s.stock);
   const part = useCncStore((s) => s.part);
   const placement = useCncStore((s) => s.placement);
+  const isGizmoDragging = useCncStore((s) => s.isGizmoDragging);
 
   useEffect(() => {
     const machine = machines.find((m) => m.id === activeMachineId) ?? machines[0];
@@ -83,11 +85,29 @@ function CameraRig() {
     <OrbitControls
       ref={controlsRef}
       makeDefault
+      enabled={!isGizmoDragging}
       enableDamping
       dampingFactor={0.08}
       maxDistance={5000}
       minDistance={20}
     />
+  );
+}
+
+/** Rotates Stock, Part, Toolpaths, Edge Picker, and Stock Sim together cleanly around stock center! */
+function RotatableStockAssembly({ children }: { children: React.ReactNode }) {
+  const stock = useCncStore((s) => s.stock);
+  const part = useCncStore((s) => s.part);
+  const placement = useCncStore((s) => s.placement);
+  const dims = getEffectiveStockDims(stock, part, placement);
+  const cx = stock.bedPositionX + dims.width / 2;
+  const cy = stock.bedPositionY + dims.depth / 2;
+  const rotRad = ((stock.rotationZ || 0) * Math.PI) / 180;
+
+  return (
+    <group position={[cx, cy, 0]} rotation={[0, 0, rotRad]}>
+      <group position={[-cx, -cy, 0]}>{children}</group>
+    </group>
   );
 }
 
@@ -147,15 +167,19 @@ export function Viewport3D() {
         <Environment preset="warehouse" environmentIntensity={theme === 'light' ? 0.45 : 0.35} />
 
         <MachineBed />
-        <StockBlock />
-        <StockSimulationMesh />
-        <PartMesh />
-        <EdgePickerOverlay />
-        <ToolpathViewer />
+        <RotatableStockAssembly>
+          <StockBlock />
+          <StockSimulationMesh />
+          <PartMesh />
+          <EdgePickerOverlay />
+          <ToolpathViewer />
+        </RotatableStockAssembly>
+        <StockMoveGizmo />
         <CameraRig />
       </Canvas>
 
       <EdgePickerHud />
+      <StockMoveHud />
       <SimulatorBar />
 
       {/* Drag & drop overlay */}

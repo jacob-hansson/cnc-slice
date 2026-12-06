@@ -598,6 +598,7 @@ export const DEFAULT_STOCK: StockConfig = {
   topOffsetZ: 0.5,
   bedPositionX: 80,
   bedPositionY: 80,
+  rotationZ: 0,
   xyOrigin: 'front-left',
   zOrigin: 'stock-top',
   materialId: 'alu-6061',

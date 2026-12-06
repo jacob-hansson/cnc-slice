@@ -27,11 +27,21 @@ export function StockBlock() {
     return !(fitsX && fitsY && fitsZ);
   }, [part, placement, dims, stock.topOffsetZ]);
 
-  const isOutOfBed =
-    stock.bedPositionX < 0 ||
-    stock.bedPositionY < 0 ||
-    stock.bedPositionX + dims.width > machine.workAreaX ||
-    stock.bedPositionY + dims.depth > machine.workAreaY;
+  const isOutOfBed = useMemo(() => {
+    const cx = stock.bedPositionX + dims.width / 2;
+    const cy = stock.bedPositionY + dims.depth / 2;
+    const rad = ((stock.rotationZ || 0) * Math.PI) / 180;
+    const c = Math.abs(Math.cos(rad));
+    const s = Math.abs(Math.sin(rad));
+    const halfW = (dims.width * c + dims.depth * s) / 2;
+    const halfH = (dims.width * s + dims.depth * c) / 2;
+    return (
+      cx - halfW < -0.1 ||
+      cy - halfH < -0.1 ||
+      cx + halfW > machine.workAreaX + 0.1 ||
+      cy + halfH > machine.workAreaY + 0.1
+    );
+  }, [stock.bedPositionX, stock.bedPositionY, stock.rotationZ, dims, machine]);
 
   const boxEdges = useMemo(() => {
     const geom = new THREE.BoxGeometry(dims.width, dims.depth, dims.thickness);

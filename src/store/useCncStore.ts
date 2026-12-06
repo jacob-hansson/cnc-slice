@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { create } from 'zustand';
 import {
   createBlankMaterial,
@@ -8,7 +9,8 @@ import {
   DEFAULT_STOCK,
   DEFAULT_TOOLS,
 } from '../data/defaults';
-import { createSampleMobulaPlate } from '../geometry/samplePlate';
+import { createSampleMobulaPlate, detectHorizontalLevels } from '../geometry/samplePlate';
+import { bakeQuaternionIntoPositions } from '../geometry/faceClusters';
 import { extractFeaturesFromPart } from '../cam/meshSlicer';
 import { extractSelectableEdges } from '../cam/edgeExtractor';
 import {
@@ -39,7 +41,13 @@ import type {
 } from '../types/cam';
 
 export type CameraPreset = 'iso' | 'top' | 'front' | 'right' | 'stock';
-export type WorkspaceTab = 'slicer' | 'tools' | 'materials' | 'control';
+export type WorkspaceTab =
+  | 'import'
+  | 'slicer'
+  | 'control'
+  | 'tools'
+  | 'materials'
+  | 'machine';
 export type ToolEditorSubTab = 'geometry' | 'materials';
 export type CamPanelMode = 'auto' | 'manual';
 export type ThemeMode = 'dark' | 'light';
@@ -318,6 +326,8 @@ export interface CncState {
   showToolpaths: boolean;
   showRapids: boolean;
   showGcodeModal: boolean;
+  stockFreeMoveMode: boolean;
+  isGizmoDragging: boolean;
   simProgress: number;
   simPlaying: boolean;
   simSpeed: number;
@@ -350,13 +360,16 @@ export interface CncState {
   approveMaterialDefaultsForTools: (toolIds: string[], materialId: string) => void;
   saveMaterialDefaultsToTools: (toolIds: string[], materialId: string) => void;
 
-  // Actions — Setup
+  // Actions — Setup & Orientation
   setActiveMachine: (id: string) => void;
   updateActiveMachine: (patch: Partial<MachineProfile>) => void;
   updateStock: (patch: Partial<StockConfig>) => void;
   updatePlacement: (patch: Partial<PartPlacement>) => void;
   centerPartInStock: () => void;
   setPart: (part: LoadedPart) => void;
+  applyPartOrientationQuat: (quat: THREE.Quaternion) => void;
+  setStockFreeMoveMode: (active: boolean) => void;
+  setIsGizmoDragging: (dragging: boolean) => void;
   loadSamplePart: () => void;
   setLoading: (msg: string | null) => void;
   setError: (msg: string | null) => void;
@@ -472,7 +485,7 @@ if (typeof document !== 'undefined') {
 
 export const useCncStore = create<CncState>((set, get) => ({
   theme: initialTheme,
-  activeWorkspace: 'slicer',
+  activeWorkspace: 'import',
   camMode: 'auto',
   toolEditorToolId: initialPrimaryTool,
   toolEditorSubTab: 'geometry',
@@ -513,9 +526,11 @@ export const useCncStore = create<CncState>((set, get) => ({
   showToolpaths: true,
   showRapids: true,
   showGcodeModal: false,
+  stockFreeMoveMode: false,
+  isGizmoDragging: false,
   simProgress: 1,
   simPlaying: false,
-  simSpeed: 10,
+  simSpeed: 5,
   cameraCommand: { preset: 'stock', seq: 0 },
   loadingMessage: null,
   errorMessage: null,
@@ -534,7 +549,87 @@ export const useCncStore = create<CncState>((set, get) => ({
       return { theme: next };
     }),
 
-  setActiveWorkspace: (tab) => set({ activeWorkspace: tab, pickingOpId: null }),
+  setActiveWorkspace: (tab) =>
+    set({
+      activeWorkspace: tab,
+      pickingOpId: null,
+      stockFreeMoveMode: tab === 'slicer' ? get().stockFreeMoveMode : false,
+    }),
+
+  setStockFreeMoveMode: (active) =>
+    set((state) => ({
+      stockFreeMoveMode: active,
+      pickingOpId: active ? null : state.pickingOpId,
+    })),
+
+  setIsGizmoDragging: (dragging) => set({ isGizmoDragging: dragging }),
+
+  applyPartOrientationQuat: (quat) =>
+    set((state) => {
+      if (!state.part) return {};
+      const baked = bakeQuaternionIntoPositions(state.part.positions, quat);
+      const detectedLevels = detectHorizontalLevels(
+        baked.positions,
+        baked.normals,
+        baked.size[2]
+      );
+      const updatedPart: LoadedPart = {
+        ...state.part,
+        positions: baked.positions,
+        normals: baked.normals,
+        size: baked.size,
+        detectedLevels,
+      };
+      const nextPlacement: PartPlacement = {
+        offsetX: 0,
+        offsetY: 0,
+        rotationZ: 0,
+        flipX: false,
+        orientAxis: 'z',
+      };
+      const nextStock: StockConfig = {
+        ...state.stock,
+        width: Math.round(updatedPart.size[0] + state.stock.marginXY * 2),
+        depth: Math.round(updatedPart.size[1] + state.stock.marginXY * 2),
+        thickness: Math.max(
+          Math.round((updatedPart.size[2] + state.stock.topOffsetZ) * 10) / 10,
+          Math.ceil(updatedPart.size[2])
+        ),
+      };
+      const mat = state.materials.find((m) => m.id === nextStock.materialId);
+      const extracted = extractFeaturesFromPart(updatedPart, nextPlacement);
+      const edges = extractSelectableEdges(extracted.features);
+      const ops = buildAutoSliceOperations({
+        features: extracted.features,
+        stock: nextStock,
+        tools: state.tools,
+        presets: state.presets,
+        material: mat,
+        primaryToolId: state.primaryToolId,
+        detailToolId: state.detailToolId,
+        chamferToolId: state.chamferToolId,
+      });
+      return {
+        part: updatedPart,
+        placement: nextPlacement,
+        stock: nextStock,
+        features: extracted.features,
+        selectableEdges: edges,
+        operations: ops,
+        pickingOpId: null,
+        sliceResult: computeSlice({
+          ...state,
+          part: updatedPart,
+          placement: nextPlacement,
+          stock: nextStock,
+          features: extracted.features,
+          selectableEdges: edges,
+          operations: ops,
+        }),
+        simProgress: 1,
+        simPlaying: false,
+      };
+    }),
 
   setCamMode: (mode) => set({ camMode: mode }),
 

@@ -4,8 +4,10 @@ import { SidebarRight } from './components/SidebarRight';
 import { Viewport3D } from './components/Viewport3D';
 import { StatusBar } from './components/StatusBar';
 import { GcodeModal } from './components/GcodeModal';
+import { ImportOrientView } from './components/ImportOrientView';
 import { ToolLibraryView } from './components/ToolLibraryView';
 import { MaterialLibraryView } from './components/MaterialLibraryView';
+import { MachineProfileView } from './components/MachineProfileView';
 import { CncControlView } from './components/CncControlView';
 import { MissingProfileModal } from './components/MissingProfileModal';
 import { useCncStore } from './store/useCncStore';
@@ -16,10 +18,14 @@ export default function App() {
   return (
     <div className="flex flex-col w-screen h-screen bg-zinc-950 text-zinc-100 overflow-hidden">
       <ToolbarTop />
-      {activeWorkspace === 'tools' ? (
+      {activeWorkspace === 'import' ? (
+        <ImportOrientView />
+      ) : activeWorkspace === 'tools' ? (
         <ToolLibraryView />
       ) : activeWorkspace === 'materials' ? (
         <MaterialLibraryView />
+      ) : activeWorkspace === 'machine' ? (
+        <MachineProfileView />
       ) : activeWorkspace === 'control' ? (
         <CncControlView />
       ) : (

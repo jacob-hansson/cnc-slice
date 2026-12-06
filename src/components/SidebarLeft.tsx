@@ -5,9 +5,11 @@ import {
   Crosshair,
   FolderOpen,
   Layers,
+  Move,
   RotateCw,
   Settings2,
   Sparkles,
+  Upload,
   Wrench,
 } from 'lucide-react';
 import {
@@ -45,6 +47,9 @@ export function SidebarLeft() {
   const setError = useCncStore((s) => s.setError);
   const errorMessage = useCncStore((s) => s.errorMessage);
   const openMaterialEditor = useCncStore((s) => s.openMaterialEditor);
+  const setActiveWorkspace = useCncStore((s) => s.setActiveWorkspace);
+  const stockFreeMoveMode = useCncStore((s) => s.stockFreeMoveMode);
+  const setStockFreeMoveMode = useCncStore((s) => s.setStockFreeMoveMode);
 
   const activeMaterial =
     materials.find((m) => m.id === stock.materialId) ?? materials[0];
@@ -117,13 +122,20 @@ export function SidebarLeft() {
                 className="hidden"
                 onChange={handleFileChange}
               />
-              <div className="flex gap-2">
+              <div className="flex gap-1.5">
                 <button
                   onClick={() => fileInputRef.current?.click()}
-                  className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold text-xs py-2 px-3 transition-colors cursor-pointer"
+                  className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold text-xs py-2 px-2.5 transition-colors cursor-pointer"
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
                   Import STEP / STL
+                </button>
+                <button
+                  onClick={() => setActiveWorkspace('import')}
+                  title="Open Import & Lay-Flat Orientation Screen"
+                  className="rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-sky-400 text-xs px-2.5 py-2 transition-colors cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
                 </button>
                 <button
                   onClick={loadSamplePart}
@@ -370,24 +382,46 @@ export function SidebarLeft() {
             </Section>
 
             {/* Placement & Bed Position */}
-            <Section title="Placement & Orientation">
+            <Section title="Stock Placement on Bed">
               <div className="space-y-2.5">
-                <div className="grid grid-cols-2 gap-2">
+                {/* Fusion-style Free Move Stock on CNC Bed Toggle */}
+                <button
+                  onClick={() => setStockFreeMoveMode(!stockFreeMoveMode)}
+                  className={`w-full flex items-center justify-center gap-2 rounded-lg border py-2 px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                    stockFreeMoveMode
+                      ? 'border-amber-500 bg-amber-500/20 text-amber-300'
+                      : 'border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200'
+                  }`}
+                >
+                  <Move className="w-3.5 h-3.5" />
+                  {stockFreeMoveMode
+                    ? 'Free Move Active (Drag Arrows / Ring in 3D)'
+                    : 'Free Move & Rotate Stock on Bed'}
+                </button>
+
+                <div className="grid grid-cols-3 gap-1.5">
                   <NumField
-                    label="Bed Stock X"
+                    label="Bed X"
                     unit="mm"
                     value={stock.bedPositionX}
-                    min={0}
                     step={10}
-                    onChange={(v) => updateStock({ bedPositionX: Math.max(0, v) })}
+                    onChange={(v) => updateStock({ bedPositionX: v })}
                   />
                   <NumField
-                    label="Bed Stock Y"
+                    label="Bed Y"
                     unit="mm"
                     value={stock.bedPositionY}
-                    min={0}
                     step={10}
-                    onChange={(v) => updateStock({ bedPositionY: Math.max(0, v) })}
+                    onChange={(v) => updateStock({ bedPositionY: v })}
+                  />
+                  <NumField
+                    label="Bed Rot Z"
+                    unit="°"
+                    value={stock.rotationZ || 0}
+                    step={15}
+                    onChange={(v) =>
+                      updateStock({ rotationZ: ((v % 360) + 360) % 360 })
+                    }
                   />
                 </div>
 

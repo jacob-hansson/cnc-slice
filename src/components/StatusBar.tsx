@@ -36,9 +36,22 @@ export function StatusBar() {
       errors.push('Part taller than Stock Z');
     }
   }
+  const stockCx = stock.bedPositionX + dims.width / 2;
+  const stockCy = stock.bedPositionY + dims.depth / 2;
+  const stockRad = ((stock.rotationZ || 0) * Math.PI) / 180;
+  const stockHalfW =
+    (dims.width * Math.abs(Math.cos(stockRad)) +
+      dims.depth * Math.abs(Math.sin(stockRad))) /
+    2;
+  const stockHalfH =
+    (dims.width * Math.abs(Math.sin(stockRad)) +
+      dims.depth * Math.abs(Math.cos(stockRad))) /
+    2;
   if (
-    stock.bedPositionX + dims.width > machine.workAreaX ||
-    stock.bedPositionY + dims.depth > machine.workAreaY
+    stockCx - stockHalfW < -0.1 ||
+    stockCy - stockHalfH < -0.1 ||
+    stockCx + stockHalfW > machine.workAreaX + 0.1 ||
+    stockCy + stockHalfH > machine.workAreaY + 0.1
   ) {
     errors.push('Stock exceeds WorkBee usable travel');
   }

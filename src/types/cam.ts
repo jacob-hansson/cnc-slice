@@ -37,6 +37,8 @@ export interface StockConfig {
   topOffsetZ: number;
   bedPositionX: number;
   bedPositionY: number;
+  /** Stock rotation around Z axis on the CNC bed (degrees) */
+  rotationZ: number;
   xyOrigin: XYOriginMode;
   zOrigin: ZOriginMode;
   materialId: string;
