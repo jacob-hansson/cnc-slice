@@ -18,6 +18,7 @@ import { approvalKey, useCncStore } from '../store/useCncStore';
 import { getToolMaterialStatus } from '../cam/autoSlice';
 import { stitchSelectedEdges } from '../cam/edgeExtractor';
 import { MaterialSwatchIcon } from './MaterialSwatchIcon';
+import { NumericInput } from './NumericInput';
 import type { CamOperation, ContourSide, OperationType } from '../types/cam';
 
 function formatTime(sec: number): string {
@@ -959,14 +960,10 @@ function MiniNum({
   return (
     <div>
       <label className="block text-[9px] text-zinc-500 mb-0.5 truncate">{label}</label>
-      <input
-        type="number"
+      <NumericInput
         value={value}
         step={step}
-        onChange={(e) => {
-          const parsed = parseFloat(e.target.value);
-          if (!Number.isNaN(parsed)) onChange(parsed);
-        }}
+        onChange={onChange}
         className="w-full rounded border border-zinc-800 bg-zinc-950 px-1.5 py-1 text-[11px] font-mono text-zinc-100 focus:border-sky-500 focus:outline-none"
       />
     </div>

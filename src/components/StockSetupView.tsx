@@ -19,6 +19,7 @@ import {
 } from '../store/useCncStore';
 import { COOLANT_LABELS } from '../data/defaults';
 import { MaterialSwatchIcon } from './MaterialSwatchIcon';
+import { NumericInput } from './NumericInput';
 import type {
   ModelXYPositionMode,
   ModelZPositionMode,
@@ -920,15 +921,11 @@ function StockNum({
     <div>
       <label className="block text-[10px] text-zinc-400 mb-0.5 truncate">{label}</label>
       <div className="relative flex items-center">
-        <input
-          type="number"
+        <NumericInput
           value={value}
           min={min}
           step={step}
-          onChange={(e) => {
-            const parsed = parseFloat(e.target.value);
-            if (!Number.isNaN(parsed)) onChange(parsed);
-          }}
+          onChange={onChange}
           className="w-full rounded-md border border-zinc-800 bg-zinc-950 pl-2 pr-8 py-1.5 text-xs font-mono text-zinc-100 focus:border-amber-500 focus:outline-none"
         />
         <span className="pointer-events-none absolute right-2 text-[9px] text-zinc-500">

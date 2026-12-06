@@ -1,5 +1,6 @@
 import { ArrowLeft, Cpu, Gauge, ShieldCheck, Wrench } from 'lucide-react';
 import { useCncStore } from '../store/useCncStore';
+import { NumericInput } from './NumericInput';
 import type { ControllerDialect } from '../types/cam';
 
 /**
@@ -235,14 +236,10 @@ function MachNum({
     <div>
       <label className="block text-[10px] text-zinc-400 mb-1 truncate">{label}</label>
       <div className="relative flex items-center">
-        <input
-          type="number"
+        <NumericInput
           value={value}
           step={step}
-          onChange={(e) => {
-            const parsed = parseFloat(e.target.value);
-            if (!Number.isNaN(parsed)) onChange(parsed);
-          }}
+          onChange={onChange}
           className="w-full rounded-md border border-zinc-800 bg-zinc-950 pl-2.5 pr-10 py-1.5 text-xs font-mono text-zinc-100 focus:border-sky-500 focus:outline-none"
         />
         <span className="pointer-events-none absolute right-2 text-[10px] text-zinc-500">
