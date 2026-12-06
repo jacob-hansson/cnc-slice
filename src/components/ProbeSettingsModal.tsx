@@ -333,21 +333,37 @@ export function ProbeSettingsModal({
 
               {/* Probing Motion Parameters */}
               <div className="rounded-xl border border-zinc-800 bg-zinc-900/55 p-3 space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                    3. Probe Feed &amp; Clearance
+                    3. Probe Feed, Safety &amp; Clearance
                   </span>
-                  <label className="flex items-center gap-1.5 text-[11px] text-zinc-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={probeConfig.doubleTap}
-                      onChange={(e) =>
-                        updateProbeConfig({ doubleTap: e.target.checked })
-                      }
-                      className="accent-amber-400"
-                    />
-                    Double-Tap Precision Latch
-                  </label>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label
+                      className="flex items-center gap-1.5 text-[11px] text-emerald-300 font-medium cursor-pointer"
+                      title="Prompts a live continuity test tap window before probing so you never snap an endmill"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={probeConfig.requireTapTest}
+                        onChange={(e) =>
+                          updateProbeConfig({ requireTapTest: e.target.checked })
+                        }
+                        className="accent-emerald-400"
+                      />
+                      Require Safety Tap-Test
+                    </label>
+                    <label className="flex items-center gap-1.5 text-[11px] text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={probeConfig.doubleTap}
+                        onChange={(e) =>
+                          updateProbeConfig({ doubleTap: e.target.checked })
+                        }
+                        className="accent-amber-400"
+                      />
+                      Double-Tap Latch
+                    </label>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px]">

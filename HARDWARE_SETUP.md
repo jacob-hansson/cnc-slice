@@ -126,6 +126,7 @@ CNC Slice probes and uploads directly to the Pi URL configured in **Control → 
 | Endpoint | Method | Purpose |
 | --- | --- | --- |
 | `/api/status` | `GET` | Online check (turns **Send to Machine** green). Returns `{ online: true, state: "IDLE", controller: "WorkBee Duet", supportsSdUpload: true }`. |
+| `/api/probe` | `GET` | Live touch-probe continuity sensor for the pre-probe **Safety Tap-Test**. Returns `{ triggered: true \| false, value?: 0..1000 }` (or GRBL pin string `{ pins: "P" }`). |
 | `/api/jobs/upload` | `POST` | Receives `{ filename, gcode, target: "controller-sd" \| "pi-stream", meta }`. In `controller-sd` mode the Pi forwards the file straight to the CNC controller's SD card (`/gcodes/`) so cuts run reliably without USB/Wi-Fi streaming risk; in `pi-stream` mode it stores the file on Pi disk for local USB streaming. |
 | `/api/jobs/start` | `POST` | Starts a queued job `{ filename, target }` when clicked in the **Control** tab. |
 | `/api/gcode` | `POST` | Sends a single jog/probe/MDI command `{ command }`. |

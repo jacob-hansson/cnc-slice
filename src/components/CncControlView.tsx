@@ -37,6 +37,10 @@ import {
   PROBE_CORNER_META,
 } from '../cam/probeMacro';
 import { ProbeSettingsModal } from './ProbeSettingsModal';
+import {
+  ProbeTapTestModal,
+  type PendingProbeKind,
+} from './ProbeTapTestModal';
 
 type MachineRunState = 'IDLE' | 'RUNNING' | 'HOLD' | 'HOMING' | 'ESTOP';
 type CameraLayout = 'split' | 'overview' | 'toolhead' | 'pip';
@@ -81,6 +85,8 @@ export function CncControlView() {
 
   const [showPiSettings, setShowPiSettings] = useState(false);
   const [showProbeSettings, setShowProbeSettings] = useState(false);
+  const [pendingProbeKind, setPendingProbeKind] =
+    useState<PendingProbeKind | null>(null);
   const [camLayout, setCamLayout] = useState<CameraLayout>('split');
 
   // Machine DRO & Live State
@@ -252,7 +258,17 @@ export function CncControlView() {
     }
   };
 
-  const handleProbeZ = async () => {
+  const requestProbe = (kind: PendingProbeKind) => {
+    if (runState === 'ESTOP' || runState === 'RUNNING') return;
+    if (probeConfig.requireTapTest) {
+      setPendingProbeKind(kind);
+      return;
+    }
+    if (kind === 'z') void executeProbeZ();
+    else void executeProbeXYZ();
+  };
+
+  const executeProbeZ = async () => {
     if (runState === 'ESTOP' || runState === 'RUNNING') return;
     const macro = buildProbeZMacro(probeConfig, machine.dialect);
     const execLines = macro.filter((l) => !l.startsWith('('));
@@ -292,7 +308,7 @@ export function CncControlView() {
     }, 550);
   };
 
-  const handleProbeXYZ = async () => {
+  const executeProbeXYZ = async () => {
     if (runState === 'ESTOP' || runState === 'RUNNING') return;
     const meta = PROBE_CORNER_META[probeConfig.corner];
     const macro = buildProbeXYZMacro(probeConfig, machine.dialect);
@@ -708,14 +724,16 @@ export function CncControlView() {
 
               <div className="grid grid-cols-2 gap-1.5">
                 <button
-                  onClick={() => void handleProbeZ()}
+                  onClick={() => requestProbe('z')}
                   className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 py-1.5 px-2 text-[11px] font-semibold text-sky-300 cursor-pointer"
-                  title={`Probe Z only (Block Z=${probeConfig.zThickness}mm)`}
+                  title={`Probe Z only (Block Z=${probeConfig.zThickness}mm)${
+                    probeConfig.requireTapTest ? ' — prompts continuity tap-test first' : ''
+                  }`}
                 >
                   Probe Z ({probeConfig.zThickness}mm)
                 </button>
                 <button
-                  onClick={() => void handleProbeXYZ()}
+                  onClick={() => requestProbe('xyz')}
                   className="flex items-center justify-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 py-1.5 px-2 text-[11px] font-semibold text-amber-300 cursor-pointer truncate"
                   title={`Probe XYZ on ${PROBE_CORNER_META[probeConfig.corner].label} corner (X=${probeConfig.xOffset}mm, Y=${probeConfig.yOffset}mm, Bit Ø${probeConfig.bitDiameter}mm)`}
                 >
@@ -1254,8 +1272,22 @@ export function CncControlView() {
       <ProbeSettingsModal
         open={showProbeSettings}
         onClose={() => setShowProbeSettings(false)}
-        onRunProbeZ={() => void handleProbeZ()}
-        onRunProbeXYZ={() => void handleProbeXYZ()}
+        onRunProbeZ={() => requestProbe('z')}
+        onRunProbeXYZ={() => requestProbe('xyz')}
+      />
+
+      <ProbeTapTestModal
+        probeKind={pendingProbeKind}
+        onAbort={() => {
+          setPendingProbeKind(null);
+          pushLog('warn', 'Probe aborted at Tap-Test — no machine motion executed.');
+        }}
+        onConfirmStart={(kind) => {
+          setPendingProbeKind(null);
+          if (kind === 'z') void executeProbeZ();
+          else void executeProbeXYZ();
+        }}
+        onOpenSettings={() => setShowProbeSettings(true)}
       />
     </div>
   );

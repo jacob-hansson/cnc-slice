@@ -25,6 +25,8 @@ export interface ProbeConfig {
   retractZ: number;
   /** How far below the block top surface to drop when probing X and Y side walls (mm) */
   sideDropZ: number;
+  /** Prompt operator for a live touch-block continuity tap test before moving the CNC (strongly recommended!) */
+  requireTapTest: boolean;
 }
 
 export const DEFAULT_PROBE_CONFIG: ProbeConfig = {
@@ -39,6 +41,7 @@ export const DEFAULT_PROBE_CONFIG: ProbeConfig = {
   maxTravel: 25,
   retractZ: 10,
   sideDropZ: 5,
+  requireTapTest: true,
 };
 
 export interface ProbeHardwarePreset {

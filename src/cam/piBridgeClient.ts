@@ -67,6 +67,14 @@ export interface UploadResult {
   remotePath?: string;
 }
 
+export interface ProbePinReading {
+  ok: boolean;
+  triggered: boolean;
+  rawValue?: number;
+  source: 'pi-bridge' | 'duet-rrf' | 'unavailable';
+  error?: string;
+}
+
 function normalizeUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
   if (!trimmed) return '';
@@ -265,5 +273,132 @@ export async function uploadFileToMachine(params: {
         : savedToSd
         ? `Offloaded via Pi to CNC SD storage (${file.filename})`
         : `Uploaded to Raspberry Pi queue (${file.filename})`,
+  };
+}
+
+/**
+ * Polls the live hardware touch-probe input pin on the Raspberry Pi bridge or Duet RRF controller
+ * so the operator can perform a safe continuity tap-test before probing!
+ *
+ * Expected responses:
+ * - Pi Bridge GET /api/probe (or /api/status):
+ *     { triggered: boolean, value?: number }  OR  { probeTriggered: boolean }  OR  { pins: "P..." }
+ * - Duet RRF GET /rr_status?type=2:
+ *     sensors.probeValue >= 500 (RRF2) or sensors.probes[0].value[0] >= threshold (RRF3)
+ */
+export async function pollProbePinState(
+  controllerUrl: string,
+  protocol?: 'pi-bridge' | 'duet-rrf'
+): Promise<ProbePinReading> {
+  const base = normalizeUrl(controllerUrl);
+  if (!base) {
+    return { ok: false, triggered: false, source: 'unavailable', error: 'No URL' };
+  }
+
+  // Direct Duet RRF status probe reading
+  if (protocol === 'duet-rrf') {
+    try {
+      const res = await fetch(`${base}/rr_status?type=2`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(900),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as Record<string, unknown>;
+      const sensors = (data.sensors ?? {}) as Record<string, unknown>;
+
+      // RRF2 style: sensors.probeValue (0..1000)
+      if (typeof sensors.probeValue === 'number') {
+        return {
+          ok: true,
+          triggered: sensors.probeValue >= 500,
+          rawValue: sensors.probeValue,
+          source: 'duet-rrf',
+        };
+      }
+      // RRF3 style: sensors.probes[0].value[0] vs threshold
+      if (Array.isArray(sensors.probes) && sensors.probes.length > 0) {
+        const p0 = sensors.probes[0] as Record<string, unknown>;
+        const threshold = typeof p0.threshold === 'number' ? p0.threshold : 500;
+        const val = Array.isArray(p0.value) && typeof p0.value[0] === 'number'
+          ? p0.value[0]
+          : typeof p0.value === 'number'
+          ? p0.value
+          : 0;
+        return {
+          ok: true,
+          triggered: val >= threshold,
+          rawValue: val,
+          source: 'duet-rrf',
+        };
+      }
+      return {
+        ok: false,
+        triggered: false,
+        source: 'unavailable',
+        error: 'Duet response did not include probe sensor value',
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        triggered: false,
+        source: 'unavailable',
+        error: err instanceof Error ? err.message : 'Probe read failed',
+      };
+    }
+  }
+
+  // Raspberry Pi Bridge: try dedicated /api/probe first, fall back to /api/status
+  for (const endpoint of ['/api/probe', '/api/status']) {
+    try {
+      const res = await fetch(`${base}${endpoint}`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(900),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as Record<string, unknown>;
+      if (typeof data.triggered === 'boolean') {
+        return {
+          ok: true,
+          triggered: data.triggered,
+          rawValue: typeof data.value === 'number' ? data.value : data.triggered ? 1 : 0,
+          source: 'pi-bridge',
+        };
+      }
+      if (typeof data.probeTriggered === 'boolean') {
+        return {
+          ok: true,
+          triggered: data.probeTriggered,
+          rawValue: data.probeTriggered ? 1 : 0,
+          source: 'pi-bridge',
+        };
+      }
+      if (typeof data.probe === 'boolean' || typeof data.probe === 'number') {
+        const trig = Boolean(data.probe);
+        return {
+          ok: true,
+          triggered: trig,
+          rawValue: typeof data.probe === 'number' ? data.probe : trig ? 1 : 0,
+          source: 'pi-bridge',
+        };
+      }
+      if (typeof data.pins === 'string') {
+        const trig = data.pins.toUpperCase().includes('P');
+        return {
+          ok: true,
+          triggered: trig,
+          rawValue: trig ? 1 : 0,
+          source: 'pi-bridge',
+        };
+      }
+    } catch {
+      // Try next endpoint
+    }
+  }
+
+  return {
+    ok: false,
+    triggered: false,
+    source: 'unavailable',
+    error: 'Pi bridge did not return live probe pin state',
   };
 }
