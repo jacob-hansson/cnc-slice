@@ -177,6 +177,27 @@ export interface ExtractedFeature {
   area: number;
 }
 
+export interface SelectableEdge {
+  id: string;
+  featureId: string;
+  chainId: string;
+  featureKind: ExtractedFeature['kind'];
+  featureName: string;
+  edgeIndexInChain: number;
+  chainEdgeCount: number;
+  /** Ordered 2D points in Part-Local XY */
+  points: Point2D[];
+  topZ: number;
+  bottomZ: number;
+  isThrough: boolean;
+  isClosedLoop: boolean;
+  lengthMm: number;
+  label: string;
+}
+
+export type GeometryMode = 'auto' | 'manual';
+export type ContourSide = 'outside' | 'inside' | 'center';
+
 export interface CamOperation {
   id: string;
   name: string;
@@ -184,6 +205,11 @@ export interface CamOperation {
   enabled: boolean;
   toolId: string;
   featureIds: string[];
+
+  /** Auto-generated features vs Manual 3D edge/chain picking */
+  geometryMode: GeometryMode;
+  selectedEdgeIds: string[];
+  contourSide: ContourSide;
 
   rpm: number;
   feedRate: number;
@@ -203,8 +229,8 @@ export interface CamOperation {
   tabHeight: number;
 
   // Chamfer settings (chamfer op)
-  chamferWidth: number; // Horizontal chamfer width (mm), e.g. 1.0
-  chamferTipOffset: number; // Extra depth past chamfer bottom so tip clears edge (mm), e.g. 0.5
+  chamferWidth: number;
+  chamferTipOffset: number;
 }
 
 export type MoveKind = 'rapid' | 'plunge' | 'ramp' | 'cut' | 'finish' | 'tab';

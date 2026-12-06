@@ -7,6 +7,8 @@ export function MachineBed() {
   const machines = useCncStore((s) => s.machines);
   const activeMachineId = useCncStore((s) => s.activeMachineId);
   const showBed = useCncStore((s) => s.showBed);
+  const theme = useCncStore((s) => s.theme);
+  const isLight = theme === 'light';
 
   const machine = machines.find((m) => m.id === activeMachineId) ?? machines[0];
   const { workAreaX: wx, workAreaY: wy, frameX: fx, frameY: fy } = machine;
@@ -72,32 +74,52 @@ export function MachineBed() {
       {/* Outer aluminum frame shadow deck */}
       <mesh position={[wx / 2, wy / 2, -14]} receiveShadow>
         <boxGeometry args={[fx, fy, 12]} />
-        <meshStandardMaterial color="#16181d" roughness={0.7} metalness={0.5} />
+        <meshStandardMaterial
+          color={isLight ? '#cbd5e1' : '#16181d'}
+          roughness={0.7}
+          metalness={isLight ? 0.3 : 0.5}
+        />
       </mesh>
 
       {/* Outer frame outline */}
-      <Line points={framePts} color="#3f3f46" lineWidth={1.5} />
+      <Line points={framePts} color={isLight ? '#94a3b8' : '#3f3f46'} lineWidth={1.5} />
 
       {/* MDF Spoilboard (usable work area) */}
       <mesh position={[wx / 2, wy / 2, -4]} receiveShadow>
         <boxGeometry args={[wx, wy, 8]} />
-        <meshStandardMaterial color="#23211e" roughness={0.92} metalness={0.05} />
+        <meshStandardMaterial
+          color={isLight ? '#d6cfc4' : '#23211e'}
+          roughness={0.92}
+          metalness={0.05}
+        />
       </mesh>
 
       {/* T-slot accent strips along X */}
       {[0.15, 0.38, 0.62, 0.85].map((frac, idx) => (
         <mesh key={idx} position={[wx / 2, wy * frac, -0.05]}>
           <boxGeometry args={[wx - 10, 8, 0.2]} />
-          <meshStandardMaterial color="#35383f" roughness={0.4} metalness={0.7} />
+          <meshStandardMaterial
+            color={isLight ? '#94a3b8' : '#35383f'}
+            roughness={0.4}
+            metalness={0.7}
+          />
         </mesh>
       ))}
 
       {/* Grid lines */}
       <lineSegments geometry={gridLines.minorGeom}>
-        <lineBasicMaterial color="#2c2f36" transparent opacity={0.55} />
+        <lineBasicMaterial
+          color={isLight ? '#b4bcc8' : '#2c2f36'}
+          transparent
+          opacity={0.6}
+        />
       </lineSegments>
       <lineSegments geometry={gridLines.majorGeom}>
-        <lineBasicMaterial color="#3f4550" transparent opacity={0.85} />
+        <lineBasicMaterial
+          color={isLight ? '#94a3b8' : '#3f4550'}
+          transparent
+          opacity={0.85}
+        />
       </lineSegments>
 
       {/* Usable work area border */}

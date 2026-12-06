@@ -6,15 +6,19 @@ import {
   ChevronUp,
   Code2,
   Download,
+  Link2,
+  MousePointerClick,
   Plus,
+  Sliders,
   Trash2,
   Wand2,
   Wrench,
 } from 'lucide-react';
 import { approvalKey, useCncStore } from '../store/useCncStore';
 import { getToolMaterialStatus } from '../cam/autoSlice';
+import { stitchSelectedEdges } from '../cam/edgeExtractor';
 import { MaterialSwatchIcon } from './MaterialSwatchIcon';
-import type { CamOperation, OperationType } from '../types/cam';
+import type { CamOperation, ContourSide, OperationType } from '../types/cam';
 
 function formatTime(sec: number): string {
   if (sec < 60) return `${sec}s`;
@@ -31,9 +35,23 @@ const OP_BADGE: Record<OperationType, string> = {
   contour: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30',
 };
 
+const MANUAL_OP_CARDS: Array<{
+  type: OperationType;
+  label: string;
+  hint: string;
+}> = [
+  { type: 'facing', label: 'Facing', hint: 'Flatten stock top' },
+  { type: 'pocket', label: '2D Pocket', hint: 'Clear cavity / step' },
+  { type: 'bore', label: 'Bore / Hole', hint: 'Helical bearing bore' },
+  { type: 'contour', label: '2D Contour', hint: 'Chain or 1+ edges' },
+  { type: 'chamfer', label: 'Chamfer', hint: 'Bevel edge or chain' },
+];
+
 export function SidebarRight() {
   const [expandedOpId, setExpandedOpId] = useState<string | null>(null);
 
+  const camMode = useCncStore((s) => s.camMode);
+  const setCamMode = useCncStore((s) => s.setCamMode);
   const part = useCncStore((s) => s.part);
   const tools = useCncStore((s) => s.tools);
   const materials = useCncStore((s) => s.materials);
@@ -41,12 +59,15 @@ export function SidebarRight() {
   const approvedDefaults = useCncStore((s) => s.approvedDefaults);
   const stockMaterialId = useCncStore((s) => s.stock.materialId);
   const features = useCncStore((s) => s.features);
+  const selectableEdges = useCncStore((s) => s.selectableEdges);
   const operations = useCncStore((s) => s.operations);
   const primaryToolId = useCncStore((s) => s.primaryToolId);
   const detailToolId = useCncStore((s) => s.detailToolId);
   const chamferToolId = useCncStore((s) => s.chamferToolId);
   const sliceResult = useCncStore((s) => s.sliceResult);
   const selectedOpId = useCncStore((s) => s.selectedOpId);
+  const pickingOpId = useCncStore((s) => s.pickingOpId);
+  const pickChainMode = useCncStore((s) => s.pickChainMode);
 
   const setPrimaryToolId = useCncStore((s) => s.setPrimaryToolId);
   const setDetailToolId = useCncStore((s) => s.setDetailToolId);
@@ -57,6 +78,7 @@ export function SidebarRight() {
   const applyPresetToOperation = useCncStore((s) => s.applyPresetToOperation);
   const deleteOperation = useCncStore((s) => s.deleteOperation);
   const moveOperation = useCncStore((s) => s.moveOperation);
+  const clearAllOperations = useCncStore((s) => s.clearAllOperations);
   const setSelectedOpId = useCncStore((s) => s.setSelectedOpId);
   const setShowGcodeModal = useCncStore((s) => s.setShowGcodeModal);
   const openToolMaterialConfig = useCncStore((s) => s.openToolMaterialConfig);
@@ -64,17 +86,20 @@ export function SidebarRight() {
   const approveMaterialDefaultsForTools = useCncStore(
     (s) => s.approveMaterialDefaultsForTools
   );
+  const startEdgePicking = useCncStore((s) => s.startEdgePicking);
+  const stopEdgePicking = useCncStore((s) => s.stopEdgePicking);
+  const setPickChainMode = useCncStore((s) => s.setPickChainMode);
+  const clearPickedEdges = useCncStore((s) => s.clearPickedEdges);
 
   const activeMat =
     materials.find((m) => m.id === stockMaterialId) ?? materials[0];
 
-  // Tools missing a custom profile AND not yet approved by the user to use Material Defaults
   const unconfirmedMissingToolIds = Array.from(
     new Set(
       [
-        primaryToolId,
-        detailToolId,
-        chamferToolId,
+        ...(camMode === 'auto'
+          ? [primaryToolId, detailToolId, chamferToolId]
+          : []),
         ...operations.filter((o) => o.enabled).map((o) => o.toolId),
       ]
         .filter((id): id is string => Boolean(id))
@@ -95,7 +120,6 @@ export function SidebarRight() {
 
   const handleDownloadGcode = () => {
     if (!sliceResult) return;
-    // Ask before exporting if any enabled op tool is still unconfirmed on Material Defaults
     const unconfirmedOpTools = Array.from(
       new Set(
         operations
@@ -131,155 +155,252 @@ export function SidebarRight() {
   };
 
   return (
-    <aside className="w-[340px] shrink-0 border-l border-zinc-800/90 bg-zinc-950 flex flex-col h-full">
-      {/* Bambu-Style Auto-Slice Header Card */}
-      <div className="p-3.5 border-b border-zinc-800/90 bg-zinc-900/40 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <MaterialSwatchIcon material={activeMat} size={24} />
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 truncate">
-              Slice · <span className="text-sky-300 normal-case">{activeMat.name}</span>
-            </span>
-          </div>
-          <span className="text-[10px] font-mono text-zinc-500 shrink-0">
-            {features.length} features
-          </span>
-        </div>
-
-        <div className="space-y-2">
-          <div>
-            <label className="block text-[10px] text-zinc-400 mb-0.5">
-              Primary Endmill (Pockets, Bores, Contour)
-            </label>
-            <select
-              value={primaryToolId}
-              onChange={(e) => setPrimaryToolId(e.target.value)}
-              className="w-full rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-100 focus:border-sky-500 focus:outline-none"
-            >
-              {tools.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {toolLabelWithStatus(t)}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="block text-[10px] text-zinc-400 mb-0.5">
-                Small Holes Tool
-              </label>
-              <select
-                value={detailToolId ?? ''}
-                onChange={(e) => setDetailToolId(e.target.value || null)}
-                className="w-full rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-100 focus:border-sky-500 focus:outline-none"
-              >
-                <option value="">None (Single)</option>
-                {tools.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {toolLabelWithStatus(t)}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-[10px] text-zinc-400 mb-0.5">
-                Chamfer / Edge Tool
-              </label>
-              <select
-                value={chamferToolId ?? ''}
-                onChange={(e) => setChamferToolId(e.target.value || null)}
-                className="w-full rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-100 focus:border-sky-500 focus:outline-none"
-              >
-                <option value="">None (No Chamfer)</option>
-                {tools.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {toolLabelWithStatus(t)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* Bambu-style Missing Tool × Material Profile Warning Banner! */}
-        {unconfirmedMissingToolIds.length > 0 && (
-          <div className="rounded-lg border border-amber-500/50 bg-amber-950/40 p-2.5 text-[11px] text-amber-200 space-y-1.5">
-            <div className="flex items-center justify-between gap-1.5">
-              <div className="flex items-center gap-1.5 font-semibold text-amber-300">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                Missing {activeMat.name} Profile!
-              </div>
-              <button
-                onClick={() =>
-                  approveMaterialDefaultsForTools(
-                    unconfirmedMissingToolIds,
-                    stockMaterialId
-                  )
-                }
-                className="shrink-0 rounded bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-[10px] px-2 py-0.5 cursor-pointer"
-              >
-                Use Defaults
-              </button>
-            </div>
-            {unconfirmedMissingToolIds.map((tid) => {
-              const t = tools.find((x) => x.id === tid);
-              if (!t) return null;
-              return (
-                <div
-                  key={tid}
-                  className="flex items-center justify-between gap-2 bg-amber-950/50 rounded px-2 py-1"
-                >
-                  <span className="truncate text-amber-100/90">{t.name}</span>
-                  <button
-                    onClick={() => openToolMaterialConfig(tid, stockMaterialId)}
-                    className="shrink-0 flex items-center gap-1 rounded border border-amber-500/40 bg-zinc-900 hover:bg-zinc-800 text-amber-200 text-[10px] px-2 py-0.5 cursor-pointer"
-                  >
-                    <Wrench className="w-2.5 h-2.5" />
-                    Configure
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
+    <aside className="w-[345px] shrink-0 border-l border-zinc-800/90 bg-zinc-950 flex flex-col h-full">
+      {/* Mode Switch Tabs: Auto-Slice vs Manual CAM */}
+      <div className="grid grid-cols-2 border-b border-zinc-800/90 p-1.5 gap-1 bg-zinc-900/50">
         <button
-          onClick={() => runAutoSlice(false)}
-          className="w-full flex items-center justify-center gap-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold text-xs py-2 px-3 transition-colors cursor-pointer shadow-sm"
+          onClick={() => setCamMode('auto')}
+          className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+            camMode === 'auto'
+              ? 'bg-sky-500 text-zinc-950 shadow-xs'
+              : 'text-zinc-400 hover:text-zinc-200'
+          }`}
         >
           <Wand2 className="w-3.5 h-3.5" />
-          Auto-Slice Plate
+          Auto-Slice
+        </button>
+        <button
+          onClick={() => setCamMode('manual')}
+          className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+            camMode === 'manual'
+              ? 'bg-sky-500 text-zinc-950 shadow-xs'
+              : 'text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          <Sliders className="w-3.5 h-3.5" />
+          Manual CAM
         </button>
       </div>
 
-      {/* Add Operation Bar */}
-      <div className="px-3 py-2 border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-1">
+      {/* Mode-specific Header Section */}
+      {camMode === 'auto' ? (
+        <div className="p-3.5 border-b border-zinc-800/90 bg-zinc-900/40 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <MaterialSwatchIcon material={activeMat} size={24} />
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 truncate">
+                <span className="text-sky-300 normal-case">{activeMat.name}</span>
+              </span>
+            </div>
+            <span className="text-[10px] font-mono text-zinc-500 shrink-0">
+              {features.length} features
+            </span>
+          </div>
+
+          <div className="space-y-2">
+            <div>
+              <label className="block text-[10px] text-zinc-400 mb-0.5">
+                Primary Endmill (Pockets, Bores, Contour)
+              </label>
+              <select
+                value={primaryToolId}
+                onChange={(e) => setPrimaryToolId(e.target.value)}
+                className="w-full rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-100 focus:border-sky-500 focus:outline-none"
+              >
+                {tools.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {toolLabelWithStatus(t)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[10px] text-zinc-400 mb-0.5">
+                  Small Holes Tool
+                </label>
+                <select
+                  value={detailToolId ?? ''}
+                  onChange={(e) => setDetailToolId(e.target.value || null)}
+                  className="w-full rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-100 focus:border-sky-500 focus:outline-none"
+                >
+                  <option value="">None (Single)</option>
+                  {tools.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {toolLabelWithStatus(t)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] text-zinc-400 mb-0.5">
+                  Chamfer / Edge Tool
+                </label>
+                <select
+                  value={chamferToolId ?? ''}
+                  onChange={(e) => setChamferToolId(e.target.value || null)}
+                  className="w-full rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-100 focus:border-sky-500 focus:outline-none"
+                >
+                  <option value="">None</option>
+                  {tools.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {toolLabelWithStatus(t)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <button
+            onClick={() => runAutoSlice(false)}
+            className="w-full flex items-center justify-center gap-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold text-xs py-2 px-3 transition-colors cursor-pointer shadow-sm"
+          >
+            <Wand2 className="w-3.5 h-3.5" />
+            Auto-Slice Plate
+          </button>
+        </div>
+      ) : (
+        /* Manual CAM Mode Header: Add operations with Auto or 3D Edge Picking! */
+        <div className="p-3.5 border-b border-zinc-800/90 bg-zinc-900/40 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <MaterialSwatchIcon material={activeMat} size={22} />
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 truncate">
+                Manual Toolpaths
+              </span>
+            </div>
+            {operations.length > 0 && (
+              <button
+                onClick={clearAllOperations}
+                className="text-[10px] text-zinc-500 hover:text-red-400 cursor-pointer"
+              >
+                Clear All
+              </button>
+            )}
+          </div>
+
+          <p className="text-[11px] text-zinc-400 leading-snug">
+            Add an operation below, then pick <strong className="text-zinc-200">Auto</strong> or{' '}
+            <strong className="text-sky-300">Select in 3D</strong> to click individual edges or chains.
+          </p>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            {MANUAL_OP_CARDS.map((card) => (
+              <div
+                key={card.type}
+                className="rounded-lg border border-zinc-800 bg-zinc-900/90 p-2 space-y-1.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-zinc-100">
+                    {card.label}
+                  </span>
+                </div>
+                <div className="text-[9px] text-zinc-500">{card.hint}</div>
+                <div className="flex gap-1">
+                  {card.type !== 'facing' && (
+                    <button
+                      onClick={() => {
+                        const id = addOperation(card.type, 'manual');
+                        setExpandedOpId(id);
+                      }}
+                      className="flex-1 flex items-center justify-center gap-1 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 py-1 text-[10px] font-semibold text-sky-300 cursor-pointer"
+                      title="Create and immediately pick edges/chain on the 3D model"
+                    >
+                      <MousePointerClick className="w-3 h-3" />
+                      Select
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      const id = addOperation(card.type, 'auto');
+                      setExpandedOpId(id);
+                    }}
+                    className="flex-1 flex items-center justify-center gap-0.5 rounded bg-zinc-800 hover:bg-zinc-700 py-1 text-[10px] font-medium text-zinc-200 cursor-pointer"
+                    title="Auto-select all matching features"
+                  >
+                    <Plus className="w-2.5 h-2.5" />
+                    Auto
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Missing Material Profile Warning Banner (shared across both tabs) */}
+      {unconfirmedMissingToolIds.length > 0 && (
+        <div className="mx-3 mt-2.5 rounded-lg border border-amber-500/50 bg-amber-950/40 p-2.5 text-[11px] text-amber-200 space-y-1.5">
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5 font-semibold text-amber-300">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              Missing {activeMat.name} Profile!
+            </div>
+            <button
+              onClick={() =>
+                approveMaterialDefaultsForTools(
+                  unconfirmedMissingToolIds,
+                  stockMaterialId
+                )
+              }
+              className="shrink-0 rounded bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-[10px] px-2 py-0.5 cursor-pointer"
+            >
+              Use Defaults
+            </button>
+          </div>
+          {unconfirmedMissingToolIds.map((tid) => {
+            const t = tools.find((x) => x.id === tid);
+            if (!t) return null;
+            return (
+              <div
+                key={tid}
+                className="flex items-center justify-between gap-2 bg-amber-950/50 rounded px-2 py-1"
+              >
+                <span className="truncate text-amber-100/90">{t.name}</span>
+                <button
+                  onClick={() => openToolMaterialConfig(tid, stockMaterialId)}
+                  className="shrink-0 flex items-center gap-1 rounded border border-amber-500/40 bg-zinc-900 hover:bg-zinc-800 text-amber-200 text-[10px] px-2 py-0.5 cursor-pointer"
+                >
+                  <Wrench className="w-2.5 h-2.5" />
+                  Configure
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Quick Ops Count Header */}
+      <div className="px-3.5 py-2 border-b border-zinc-800/80 flex items-center justify-between">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-          Ops ({operations.length})
+          Operations ({operations.length})
         </span>
-        <div className="flex flex-wrap items-center gap-1">
-          {(['facing', 'pocket', 'bore', 'chamfer', 'contour'] as OperationType[]).map(
-            (t) => (
+        {camMode === 'auto' && (
+          <div className="flex items-center gap-1">
+            {(['pocket', 'contour', 'chamfer'] as OperationType[]).map((t) => (
               <button
                 key={t}
-                onClick={() => addOperation(t)}
+                onClick={() => {
+                  const id = addOperation(t, 'auto');
+                  setExpandedOpId(id);
+                }}
                 className="flex items-center gap-0.5 rounded border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300 capitalize cursor-pointer"
-                title={`Add ${t} operation`}
               >
                 <Plus className="w-2.5 h-2.5" />
                 {t}
               </button>
-            )
-          )}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Operation Stack */}
       <div className="flex-1 overflow-y-auto p-3 space-y-2">
         {operations.length === 0 ? (
           <div className="rounded-lg border border-dashed border-zinc-800 p-6 text-center text-xs text-zinc-500">
-            No operations yet. Click <span className="text-sky-400">Auto-Slice Plate</span> or add an operation above.
+            No operations yet. Use <span className="text-sky-400">Auto-Slice</span> or add manual operations above.
           </div>
         ) : (
           operations.map((op, idx) => {
@@ -293,12 +414,15 @@ export function SidebarRight() {
             );
             const isExpanded = expandedOpId === op.id;
             const isSelected = selectedOpId === op.id;
+            const isPickingThis = pickingOpId === op.id;
 
             return (
               <div
                 key={op.id}
                 className={`rounded-lg border transition-colors ${
-                  !matStatus.hasMaterialProfile && !isApprovedDefault && op.enabled
+                  isPickingThis
+                    ? 'border-sky-400 bg-sky-500/10 shadow-sm'
+                    : !matStatus.hasMaterialProfile && !isApprovedDefault && op.enabled
                     ? 'border-amber-500/50 bg-amber-950/15'
                     : isSelected
                     ? 'border-sky-500/60 bg-zinc-900/95'
@@ -333,6 +457,11 @@ export function SidebarRight() {
                       <span className="text-xs font-medium text-zinc-100 truncate">
                         {op.name}
                       </span>
+                      {op.geometryMode === 'manual' && (
+                        <span className="rounded bg-sky-500/20 px-1 py-0.2 text-[9px] text-sky-300 shrink-0">
+                          3D Pick
+                        </span>
+                      )}
                     </div>
                     <div className="mt-1 flex items-center gap-1.5 text-[10px] text-zinc-400 font-mono">
                       <span>Ø{tool?.diameter ?? '?'}</span>
@@ -411,9 +540,16 @@ export function SidebarRight() {
                     op={op}
                     tools={tools}
                     features={features}
+                    selectableEdges={selectableEdges}
                     presets={presets}
                     stockMaterialId={stockMaterialId}
                     activeMaterialName={activeMat.name}
+                    isPickingThis={isPickingThis}
+                    pickChainMode={pickChainMode}
+                    onSetPickChainMode={setPickChainMode}
+                    onStartPick={() => startEdgePicking(op.id)}
+                    onStopPick={stopEdgePicking}
+                    onClearPicked={() => clearPickedEdges(op.id)}
                     onChange={(patch) => updateOperation(op.id, patch)}
                     onSelectTool={(toolId) => applyPresetToOperation(op.id, toolId)}
                     onConfigureToolProfile={(tid) =>
@@ -469,9 +605,16 @@ function OperationEditor({
   op,
   tools,
   features,
+  selectableEdges,
   presets,
   stockMaterialId,
   activeMaterialName,
+  isPickingThis,
+  pickChainMode,
+  onSetPickChainMode,
+  onStartPick,
+  onStopPick,
+  onClearPicked,
   onChange,
   onSelectTool,
   onConfigureToolProfile,
@@ -479,9 +622,16 @@ function OperationEditor({
   op: CamOperation;
   tools: ReturnType<typeof useCncStore.getState>['tools'];
   features: ReturnType<typeof useCncStore.getState>['features'];
+  selectableEdges: ReturnType<typeof useCncStore.getState>['selectableEdges'];
   presets: ReturnType<typeof useCncStore.getState>['presets'];
   stockMaterialId: string;
   activeMaterialName: string;
+  isPickingThis: boolean;
+  pickChainMode: boolean;
+  onSetPickChainMode: (v: boolean) => void;
+  onStartPick: () => void;
+  onStopPick: () => void;
+  onClearPicked: () => void;
   onChange: (patch: Partial<CamOperation>) => void;
   onSelectTool: (toolId: string) => void;
   onConfigureToolProfile: (toolId: string) => void;
@@ -504,8 +654,122 @@ function OperationEditor({
     onChange({ featureIds: next });
   };
 
+  const stitched = stitchSelectedEdges(selectableEdges, op.selectedEdgeIds);
+
   return (
     <div className="border-t border-zinc-800/80 px-2.5 py-2.5 space-y-2.5 text-[11px]">
+      {/* Geometry Selection Mode: Auto vs Manual 3D Edge Picking */}
+      {op.type !== 'facing' && (
+        <div className="rounded-lg border border-zinc-800 bg-zinc-950/75 p-2 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+              Geometry
+            </span>
+            <div className="flex rounded bg-zinc-900 border border-zinc-800 p-0.5 text-[10px]">
+              <button
+                onClick={() => {
+                  onStopPick();
+                  onChange({ geometryMode: 'auto' });
+                }}
+                className={`rounded px-2 py-0.5 cursor-pointer ${
+                  op.geometryMode === 'auto'
+                    ? 'bg-zinc-800 text-zinc-100 font-semibold'
+                    : 'text-zinc-500'
+                }`}
+              >
+                Auto
+              </button>
+              <button
+                onClick={() => onStartPick()}
+                className={`rounded px-2 py-0.5 cursor-pointer ${
+                  op.geometryMode === 'manual'
+                    ? 'bg-sky-500/25 text-sky-300 font-semibold'
+                    : 'text-zinc-500'
+                }`}
+              >
+                Select in 3D
+              </button>
+            </div>
+          </div>
+
+          {op.geometryMode === 'manual' && (
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => (isPickingThis ? onStopPick() : onStartPick())}
+                  className={`flex-1 flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[11px] font-semibold cursor-pointer transition-colors ${
+                    isPickingThis
+                      ? 'bg-sky-500 text-zinc-950'
+                      : 'border border-sky-500/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
+                  }`}
+                >
+                  <MousePointerClick className="w-3.5 h-3.5" />
+                  {isPickingThis ? 'Picking Active (Click 3D Edges)' : 'Pick Edges on 3D Model'}
+                </button>
+                {op.selectedEdgeIds.length > 0 && (
+                  <button
+                    onClick={onClearPicked}
+                    className="rounded-md border border-zinc-800 bg-zinc-900 hover:text-red-400 px-2 py-1.5 text-zinc-400 cursor-pointer"
+                    title="Clear picked edges"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between text-[10px]">
+                <label className="flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pickChainMode}
+                    onChange={(e) => onSetPickChainMode(e.target.checked)}
+                    className="accent-sky-400"
+                  />
+                  <Link2 className="w-3 h-3 text-sky-400" />
+                  Chain Select (whole loop)
+                </label>
+                <span className="font-mono text-zinc-400">
+                  {op.selectedEdgeIds.length} edge{op.selectedEdgeIds.length === 1 ? '' : 's'}
+                </span>
+              </div>
+
+              {op.type === 'contour' && (
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="text-zinc-400">Tool Offset Side:</span>
+                  <div className="flex gap-1">
+                    {(['outside', 'inside', 'center'] as ContourSide[]).map((s) => (
+                      <button
+                        key={s}
+                        onClick={() => onChange({ contourSide: s })}
+                        className={`rounded border px-1.5 py-0.5 capitalize cursor-pointer ${
+                          op.contourSide === s
+                            ? 'border-sky-500/50 bg-sky-500/20 text-sky-300'
+                            : 'border-zinc-800 bg-zinc-900 text-zinc-500'
+                        }`}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {stitched.length > 0 && (
+                <div className="text-[10px] text-sky-300/90 font-mono">
+                  {stitched
+                    .map(
+                      (sp, i) =>
+                        `${i + 1}. ${sp.closed ? 'Closed Chain' : 'Open Path'} (Z ${sp.topZ}→${sp.bottomZ}mm)`
+                    )
+                    .join(' · ')}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tool Selector */}
       <div>
         <div className="flex items-center justify-between mb-1">
           <label className="text-[10px] text-zinc-400">
@@ -653,28 +917,30 @@ function OperationEditor({
         </div>
       )}
 
-      {/* Feature selector */}
-      {op.type !== 'facing' && compatibleFeatures.length > 0 && (
-        <div className="space-y-1">
-          <div className="text-[10px] text-zinc-400">Target Features</div>
-          <div className="max-h-28 overflow-y-auto space-y-1 rounded border border-zinc-800/80 bg-zinc-950/60 p-1.5">
-            {compatibleFeatures.map((f) => (
-              <label
-                key={f.id}
-                className="flex items-center gap-1.5 text-[10px] text-zinc-300 cursor-pointer hover:text-white"
-              >
-                <input
-                  type="checkbox"
-                  checked={op.featureIds.includes(f.id)}
-                  onChange={() => toggleFeature(f.id)}
-                  className="accent-sky-400"
-                />
-                <span className="truncate">{f.name}</span>
-              </label>
-            ))}
+      {/* Auto-mode Feature Checkboxes */}
+      {op.type !== 'facing' &&
+        op.geometryMode === 'auto' &&
+        compatibleFeatures.length > 0 && (
+          <div className="space-y-1">
+            <div className="text-[10px] text-zinc-400">Auto-Detected Features</div>
+            <div className="max-h-28 overflow-y-auto space-y-1 rounded border border-zinc-800/80 bg-zinc-950/60 p-1.5">
+              {compatibleFeatures.map((f) => (
+                <label
+                  key={f.id}
+                  className="flex items-center gap-1.5 text-[10px] text-zinc-300 cursor-pointer hover:text-white"
+                >
+                  <input
+                    type="checkbox"
+                    checked={op.featureIds.includes(f.id)}
+                    onChange={() => toggleFeature(f.id)}
+                    className="accent-sky-400"
+                  />
+                  <span className="truncate">{f.name}</span>
+                </label>
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        )}
     </div>
   );
 }

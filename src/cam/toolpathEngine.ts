@@ -16,11 +16,14 @@ import type {
   MachineProfile,
   MoveKind,
   PartPlacement,
+  Point2D,
   Polygon2D,
+  SelectableEdge,
   StockConfig,
   ToolDef,
   ToolpathMove,
 } from '../types/cam';
+import { stitchSelectedEdges } from './edgeExtractor';
 
 export interface WcsTransform {
   /** Add to Part-Local X to get WCS X */
@@ -757,17 +760,226 @@ function generatePocket(
 }
 
 /**
- * Generates 2D Outer Contour with outward tool-radius offset, ramped Z entry, and holding tabs.
+ * Offsets an open 2D polyline perpendicularly to the RIGHT of travel (positive = outward for CCW outer chains)
+ * with clean miter joins clamped to prevent spikes at sharp corners.
+ */
+function offsetOpenPolyline(pts: Point2D[], offset: number): PathD {
+  if (Math.abs(offset) < 1e-4 || pts.length < 2) {
+    return pts.map((p) => ({ x: p.x, y: p.y }));
+  }
+
+  // Compute unit right-hand normal for each segment (for CCW outer polygon, right-hand normal points OUTWARD!)
+  const segNormals: Array<[number, number]> = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const dx = pts[i + 1].x - pts[i].x;
+    const dy = pts[i + 1].y - pts[i].y;
+    const len = Math.hypot(dx, dy) || 1;
+    // Right-hand normal of (dx, dy) is (dy/len, -dx/len)
+    segNormals.push([dy / len, -dx / len]);
+  }
+
+  const out: PathD = [];
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    if (i === 0) {
+      const [nx, ny] = segNormals[0];
+      out.push({ x: p.x + nx * offset, y: p.y + ny * offset });
+    } else if (i === pts.length - 1) {
+      const [nx, ny] = segNormals[segNormals.length - 1];
+      out.push({ x: p.x + nx * offset, y: p.y + ny * offset });
+    } else {
+      const [n1x, n1y] = segNormals[i - 1];
+      const [n2x, n2y] = segNormals[i];
+      let bx = n1x + n2x;
+      let by = n1y + n2y;
+      const bLen = Math.hypot(bx, by);
+      if (bLen < 1e-4) {
+        out.push({ x: p.x + n1x * offset, y: p.y + n1y * offset });
+      } else {
+        bx /= bLen;
+        by /= bLen;
+        const dot = Math.max(0.35, bx * n1x + by * n1y);
+        const miter = Math.min(2.2, 1 / dot) * offset;
+        out.push({ x: p.x + bx * miter, y: p.y + by * miter });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Cuts an open polyline across Z stepdowns (e.g. cutting ONE side of a square or 2 strung-together edges!),
+ * using smooth bidirectional ramped passes or safe retract per pass.
+ */
+function cutOpenPolylineStepdowns(
+  mb: MoveBuilder,
+  path: PathD,
+  zStart: number,
+  zEnd: number,
+  stepdown: number,
+  feedRate: number,
+  plungeRate: number,
+  cutKind: 'cut' | 'finish' = 'cut'
+) {
+  if (path.length < 2) return;
+  const zLevels = buildStepdowns(zStart, zEnd, stepdown);
+  if (zLevels.length === 0) return;
+
+  let forward = true;
+  for (const z of zLevels) {
+    const ordered = forward ? path : [...path].reverse();
+    const p0 = ordered[0];
+    const distXY = Math.hypot(mb.pos[0] - p0.x, mb.pos[1] - p0.y);
+    if (distXY > 0.3) {
+      mb.rapidXYAtClearance(p0.x, p0.y);
+    }
+    const approachZ = Math.min(mb.clearanceZ, Math.max(zStart, z) + 0.5);
+    if (mb.pos[2] > approachZ + 0.05) {
+      mb.rapidTo(p0.x, p0.y, approachZ);
+    }
+    mb.moveTo('plunge', p0.x, p0.y, z, plungeRate);
+    for (let i = 1; i < ordered.length; i++) {
+      mb.moveTo(cutKind, ordered[i].x, ordered[i].y, z, feedRate);
+    }
+    forward = !forward;
+  }
+  mb.retractToClearance();
+}
+
+/**
+ * Generates 2D Contour — supports BOTH Auto-mode closed outer profiles AND Manual 3D Edge/Chain selection
+ * (including single-side open contours, multi-edge strung paths, inside/outside/center compensation & tabs!).
  */
 function generateContour(
   op: CamOperation,
   tool: ToolDef,
   features: ExtractedFeature[],
+  allEdges: SelectableEdge[],
   wcs: WcsTransform
 ): { moves: ToolpathMove[]; warnings: string[] } {
   const warnings: string[] = [];
   const mb = new MoveBuilder(wcs.safeZ, wcs.clearanceZ);
   const rTool = tool.diameter / 2;
+
+  const sideSign =
+    op.contourSide === 'inside' ? -1 : op.contourSide === 'center' ? 0 : 1;
+
+  // Manual 3D edge / chain mode
+  if (op.geometryMode === 'manual') {
+    const stitched = stitchSelectedEdges(allEdges, op.selectedEdgeIds);
+    if (stitched.length === 0) {
+      warnings.push('No edges selected — click "Select in 3D" to pick edges or a chain.');
+      return { moves: [], warnings };
+    }
+
+    for (const sp of stitched) {
+      const wcsPts = translatePolyToWcs(sp.points, wcs);
+      const zStart = sp.topZ + wcs.dz;
+      const zEnd = sp.bottomZ + wcs.dz - (sp.isThrough ? op.throughCutExtra : 0);
+      const tabTopZ = zEnd + op.tabHeight;
+
+      if (sp.closed) {
+        const effSign =
+          sp.featureKind === 'outer-contour' ? sideSign : -sideSign;
+        const roughDelta = effSign * (rTool + op.finishingAllowance);
+        const finishDelta = effSign * rTool;
+
+        const roughPaths =
+          Math.abs(roughDelta) < 1e-4
+            ? [wcsPts]
+            : simplifyPathsD(
+                inflatePathsD([wcsPts], roughDelta, JoinType.Round, EndType.Polygon, 2, 4, 0.02),
+                0.015,
+                true
+              );
+        const finishPaths =
+          op.finishingAllowance > 0.005 && effSign !== 0
+            ? simplifyPathsD(
+                inflatePathsD([wcsPts], finishDelta, JoinType.Round, EndType.Polygon, 2, 4, 0.02),
+                0.015,
+                true
+              )
+            : [];
+
+        const zLevels = buildStepdowns(zStart, zEnd, op.stepdown);
+        const wantCCW = effSign >= 0 ? !op.climbMilling : op.climbMilling;
+
+        for (const rawLoop of roughPaths) {
+          const loop = orientLoop(rawLoop, wantCCW);
+          let prevZ = zStart;
+          for (const z of zLevels) {
+            cutLoopWithTabs(
+              mb,
+              loop,
+              prevZ,
+              z,
+              tabTopZ,
+              op.tabsEnabled && sp.isThrough,
+              op.tabCount,
+              op.tabWidth,
+              op.rampAngleDeg,
+              op.feedRate,
+              op.plungeRate,
+              'cut'
+            );
+            prevZ = z;
+          }
+          mb.retractToClearance();
+        }
+        for (const rawLoop of finishPaths) {
+          const loop = orientLoop(rawLoop, wantCCW);
+          cutLoopWithTabs(
+            mb,
+            loop,
+            zEnd,
+            zEnd,
+            tabTopZ,
+            op.tabsEnabled && sp.isThrough,
+            op.tabCount,
+            op.tabWidth,
+            op.rampAngleDeg,
+            op.feedRate * 0.85,
+            op.plungeRate,
+            'finish'
+          );
+          mb.retractToClearance();
+        }
+      } else {
+        // Open single-side or multi-edge strung contour!
+        const effSign =
+          sp.featureKind === 'outer-contour' ? sideSign : -sideSign;
+        const roughOffset = effSign * (rTool + op.finishingAllowance);
+        const roughOpen = offsetOpenPolyline(wcsPts, roughOffset);
+        cutOpenPolylineStepdowns(
+          mb,
+          roughOpen,
+          zStart,
+          zEnd,
+          op.stepdown,
+          op.feedRate,
+          op.plungeRate,
+          'cut'
+        );
+
+        if (op.finishingAllowance > 0.005 && effSign !== 0) {
+          const finishOpen = offsetOpenPolyline(wcsPts, effSign * rTool);
+          cutOpenPolylineStepdowns(
+            mb,
+            finishOpen,
+            zEnd,
+            zEnd,
+            Math.max(op.stepdown, zStart - zEnd),
+            op.feedRate * 0.85,
+            op.plungeRate,
+            'finish'
+          );
+        }
+      }
+    }
+
+    mb.retractToSafe();
+    return { moves: mb.moves, warnings };
+  }
 
   for (const feat of features) {
     const outerWcs = translatePolyToWcs(feat.outer, wcs);
@@ -798,7 +1010,6 @@ function generateContour(
     const tabTopZ = zEnd + op.tabHeight;
     const zLevels = buildStepdowns(zStart, zEnd, op.stepdown);
 
-    // Climb on OUTSIDE contour = CW (negative area)
     const wantCCW = !op.climbMilling;
 
     for (const rawLoop of roughPaths) {
@@ -824,7 +1035,6 @@ function generateContour(
       mb.retractToClearance();
     }
 
-    // Finishing pass around outer wall (still respects holding tabs!)
     for (const rawLoop of finishPaths) {
       const loop = orientLoop(rawLoop, wantCCW);
       cutLoopWithTabs(
@@ -850,12 +1060,13 @@ function generateContour(
 }
 
 /**
- * Generates Edge Chamfer / Corner-Rounding toolpaths along top edges of outer profiles, pockets, and bores.
+ * Generates Edge Chamfer / Corner-Rounding toolpaths along closed chains OR manually selected open edges!
  */
 function generateChamfer(
   op: CamOperation,
   tool: ToolDef,
   features: ExtractedFeature[],
+  allEdges: SelectableEdge[],
   wcs: WcsTransform
 ): { moves: ToolpathMove[]; warnings: string[] } {
   const warnings: string[] = [];
@@ -894,10 +1105,68 @@ function generateChamfer(
     }
   }
 
+  if (op.geometryMode === 'manual') {
+    const stitched = stitchSelectedEdges(allEdges, op.selectedEdgeIds);
+    if (stitched.length === 0) {
+      warnings.push('No edges selected — click "Select in 3D" to pick edges to chamfer.');
+      return { moves: [], warnings };
+    }
+
+    for (const sp of stitched) {
+      const wcsPts = translatePolyToWcs(sp.points, wcs);
+      const isOuter = sp.featureKind === 'outer-contour';
+      const signedOffset = isOuter ? offsetDist : -offsetDist;
+      const edgeTopZ = sp.topZ + wcs.dz;
+      const zTarget = edgeTopZ - cutDepth;
+
+      if (sp.closed) {
+        const paths = simplifyPathsD(
+          inflatePathsD([wcsPts], signedOffset, JoinType.Round, EndType.Polygon, 2, 4, 0.02),
+          0.015,
+          true
+        );
+        const zLevels = buildStepdowns(edgeTopZ, zTarget, Math.max(op.stepdown, cutDepth));
+        const wantCCW = isOuter ? !op.climbMilling : op.climbMilling;
+        for (const rawLoop of paths) {
+          const loop = orientLoop(rawLoop, wantCCW);
+          let prevZ = edgeTopZ;
+          for (const z of zLevels) {
+            cutLoopWithRamp(
+              mb,
+              loop,
+              prevZ,
+              z,
+              Math.max(op.rampAngleDeg, 3),
+              op.feedRate,
+              op.plungeRate,
+              'finish'
+            );
+            prevZ = z;
+          }
+          mb.retractToClearance();
+        }
+      } else {
+        const openOffset = offsetOpenPolyline(wcsPts, signedOffset);
+        cutOpenPolylineStepdowns(
+          mb,
+          openOffset,
+          edgeTopZ,
+          zTarget,
+          Math.max(op.stepdown, cutDepth),
+          op.feedRate,
+          op.plungeRate,
+          'finish'
+        );
+      }
+    }
+
+    mb.retractToSafe();
+    return { moves: mb.moves, warnings };
+  }
+
   for (const feat of features) {
     const outerWcs = translatePolyToWcs(feat.outer, wcs);
     const isOuter = feat.kind === 'outer-contour';
-    // Outer contour edges offset OUTWARD (+offsetDist); internal pockets/bores offset INWARD (-offsetDist)
     const signedOffset = isOuter ? offsetDist : -offsetDist;
 
     const paths = simplifyPathsD(
@@ -914,7 +1183,6 @@ function generateChamfer(
     const edgeTopZ = feat.topZ + wcs.dz;
     const zTarget = edgeTopZ - cutDepth;
     const zLevels = buildStepdowns(edgeTopZ, zTarget, Math.max(op.stepdown, cutDepth));
-    // Climb: CW on outer profile, CCW inside pocket/bore
     const wantCCW = isOuter ? !op.climbMilling : op.climbMilling;
 
     for (const rawLoop of paths) {
@@ -946,9 +1214,22 @@ export function generateOperationToolpath(
   tool: ToolDef,
   allFeatures: ExtractedFeature[],
   wcs: WcsTransform,
-  partHeight: number
+  partHeight: number,
+  allEdges: SelectableEdge[] = []
 ): GeneratedOpToolpath {
-  const targetFeatures = allFeatures.filter((f) => op.featureIds.includes(f.id));
+  // In manual mode for pockets/bores, resolve target features from the selected edges' featureIds
+  const manualFeatureIds =
+    op.geometryMode === 'manual'
+      ? Array.from(
+          new Set(
+            allEdges
+              .filter((e) => op.selectedEdgeIds.includes(e.id))
+              .map((e) => e.featureId)
+          )
+        )
+      : op.featureIds;
+
+  const targetFeatures = allFeatures.filter((f) => manualFeatureIds.includes(f.id));
   let res: { moves: ToolpathMove[]; warnings: string[] };
 
   switch (op.type) {
@@ -962,10 +1243,10 @@ export function generateOperationToolpath(
       res = generatePocket(op, tool, targetFeatures, wcs);
       break;
     case 'contour':
-      res = generateContour(op, tool, targetFeatures, wcs);
+      res = generateContour(op, tool, targetFeatures, allEdges, wcs);
       break;
     case 'chamfer':
-      res = generateChamfer(op, tool, targetFeatures, wcs);
+      res = generateChamfer(op, tool, targetFeatures, allEdges, wcs);
       break;
   }
 

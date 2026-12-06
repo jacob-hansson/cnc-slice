@@ -1,21 +1,23 @@
 # CNC Slice
 
-A fast, slicer-style **2.5D CAM auto-slicer** for CNC routers—combining a **Bambu Studio–style Tool × Material workflow** with **Fusion-style 3D Stock Material Removal simulation** for WorkBee and desktop CNC machines.
+A fast, slicer-style **2.5D CAM auto-slicer, manual CAM editor & Raspberry Pi CNC control workstation**—combining **Bambu Studio–style Tool × Material profiles**, **Fusion-style 3D edge/chain picking & material removal simulation**, and a **dual-camera live CNC control panel** for WorkBee and desktop CNC routers.
 
-## Features (v0.3)
+## Features (v0.5)
 
-- **Dedicated Tool Library Workspace (`Tool Library` tab):**
-  - Build and customize **8 cutter types** with live CAD technical profile drawings: **Flat Endmill**, **Ball Nose**, **Bull Nose (Corner R)**, **Chamfer / V-Bit**, **Tapered Endmill**, **Corner Rounding (Roundover)**, **Slot / T-Slot Cutter**, and **Twist / Spot Drill**.
-  - **Per-Tool Material Profiles tab:** Configure material-specific feeds, speeds, DoC, WoC, ramp angle, and finish allowance for each endmill (Aluminum 6061, POM/Delrin, HDPE, Birch Plywood, MDF, Brass, plus custom materials).
-  - **Bambu Studio–style Material × Tool Warnings:** Automatically flags any tool missing a profile for the active stock material, with a 1-click **Configure** shortcut straight to that tool's Material Profiles tab.
-- **Fusion-Style 3D Material Removal Simulation (`Stock Sim`):**
-  - Real heightfield carving using exact cutter shapes (see 90° chamfer mills carve golden 45° bevels, roundover bits fillet edges, pockets scoop cleanly, through-holes open down to the spoilboard, and holding tabs stay intact).
-  - Animated real-geometry 3D spindle cutter, **Color by Op** mode, **HD Mesh** mode, and **CAD Ghost** comparison overlay.
-- **2.5D Feature Auto-Detection & One-Click Auto-Slice:**
-  - Drag-and-drop `.step` / `.stp` (OpenCASCADE WASM) & `.stl` onto the virtual **WorkBee 1500×1000** bed.
-  - Auto-slices **Facing → Blind Pockets → Bearing/Stepped Bores → Small Holes → 45° Edge Chamfer → Tabbed Outer Contour**.
-- **WorkBee `.nc` G-Code Exporter:**
-  - Clean `G21` / `G90` output with toggleable **Manual Router** (Makita) or **VFD PWM Spindle** (`M3 S<rpm>`, spin-up dwell, `M5`, `M0` tool-change pauses).
+- **Auto-Slice + Manual CAM Mode (`Auto-Slice` | `Manual CAM` tabs):**
+  - **Auto-Slice:** Drop a `.step` / `.stp` (OpenCASCADE WASM) or `.stl` plate onto the WorkBee 1500×1000 bed → one-click **Facing → Blind Pockets → Bearing/Stepped Bores → Small Holes → 45° Edge Chamfer → Tabbed Outer Contour**.
+  - **Manual CAM & 3D Edge/Chain Picking:** Add any operation with **Auto** or **Select in 3D**—click individual edges right on the 3D part to machine just **one side** of a plate, string multiple connected edges into an open path, or toggle **Chain** to grab an entire closed loop (with `Outside / Inside / Center` compensation).
+- **High-Resolution 3D Material Removal Simulation (`Stock Sim`):**
+  - Continuous-capsule heightfield carving up to **624×417 (`0.39 mm/cell` HD)** with **3×3 Sobel smooth normals** and iso-diagonal quad splitting for crisp, smooth circular bores, golden 45° chamfer bevels, open through-holes, and intact holding tabs.
+- **Dedicated Tool Library (`Tools` tab):**
+  - Build **8 cutter types** (Flat, Ball Nose, Bull Nose, Chamfer/V-Bit, Tapered, Corner Rounding, Slot/T-Slot, Twist Drill) with live CAD drawings and per-material cut profiles.
+- **Dedicated Material Library (`Materials` tab):**
+  - Fusion-style **3D isometric material block icons** (Brushed Metal, Hardwood Grain, Layered Plywood, MDF, Satin Plastic, Carbon Weave), shop notes, cooling recommendations, and general default cutting speeds.
+  - **Missing-Profile Warning & Confirmation Prompt:** Warns whenever a chosen tool lacks a profile for the active material and asks whether to use the material's general defaults, save them to the tool, or configure custom speeds.
+- **Raspberry Pi–Ready CNC Control & Dual Cameras (`CNC Control` tab):**
+  - Live DRO (`WCS` & `MCS`), Jog pad (`0.1 / 1 / 10 / 50 mm`), Probe Z / Probe XYZ corner block macros, Spindle/Feed/Rapid overrides, active sliced job runner, MDI G-code console, E-STOP, and **Dual Live Camera Views** (**CAM 1: Bed Overview** + **CAM 2: Toolhead Close-Up** with optical alignment crosshair reticle, Split / PiP / Focus layouts).
+  - Includes an interactive **Virtual Demo** mode plus configurable Raspberry Pi controller & MJPEG stream URLs (`http://workbee-pi.local:8080`, `:8081/?action=stream`, `:8082/?action=stream`).
+- **Light Mode / Dark Mode Toggle:** Instant switch across all workspaces and the 3D viewport.
 
 ## Quick Start
 
@@ -25,4 +27,4 @@ npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite. Click **Simulate Material Removal** on the bottom simulator bar to watch the 3D aluminum billet get machined in real time, or open **Tool Library** in the top bar to build endmills and material profiles.
+Open the local URL printed by Vite.

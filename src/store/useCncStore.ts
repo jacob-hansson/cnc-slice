@@ -10,6 +10,7 @@ import {
 } from '../data/defaults';
 import { createSampleMobulaPlate } from '../geometry/samplePlate';
 import { extractFeaturesFromPart } from '../cam/meshSlicer';
+import { extractSelectableEdges } from '../cam/edgeExtractor';
 import {
   buildAutoSliceOperations,
   getToolMaterialStatus,
@@ -23,12 +24,14 @@ import { generateWorkBeeGcode } from '../cam/gcodeGenerator';
 import type {
   CamOperation,
   ExtractedFeature,
+  GeometryMode,
   LoadedPart,
   MachineProfile,
   MaterialCutPreset,
   MaterialDef,
   OperationType,
   PartPlacement,
+  SelectableEdge,
   SliceResult,
   StockConfig,
   ToolDef,
@@ -36,8 +39,21 @@ import type {
 } from '../types/cam';
 
 export type CameraPreset = 'iso' | 'top' | 'front' | 'right' | 'stock';
-export type WorkspaceTab = 'slicer' | 'tools' | 'materials';
+export type WorkspaceTab = 'slicer' | 'tools' | 'materials' | 'control';
 export type ToolEditorSubTab = 'geometry' | 'materials';
+export type CamPanelMode = 'auto' | 'manual';
+export type ThemeMode = 'dark' | 'light';
+
+const THEME_STORAGE_KEY = 'cnc-slice-theme-v1';
+
+function loadSavedTheme(): ThemeMode {
+  try {
+    const t = localStorage.getItem(THEME_STORAGE_KEY);
+    return t === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
 
 export interface MissingProfilePrompt {
   reason: 'auto-slice' | 'material-change' | 'tool-select' | 'export';
@@ -184,6 +200,7 @@ function computeSlice(state: {
   placement: PartPlacement;
   stock: StockConfig;
   features: ExtractedFeature[];
+  selectableEdges: SelectableEdge[];
   operations: CamOperation[];
 }): SliceResult | null {
   if (!state.part) return null;
@@ -204,7 +221,14 @@ function computeSlice(state: {
   const enabledOps = state.operations.filter((op) => op.enabled);
   const toolpaths = enabledOps.map((op) => {
     const tool = state.tools.find((t) => t.id === op.toolId) ?? state.tools[0];
-    const tp = generateOperationToolpath(op, tool, state.features, wcs, partSize[2]);
+    const tp = generateOperationToolpath(
+      op,
+      tool,
+      state.features,
+      wcs,
+      partSize[2],
+      state.selectableEdges
+    );
 
     const matStatus = getToolMaterialStatus(
       state.presets,
@@ -248,7 +272,9 @@ function computeSlice(state: {
 }
 
 export interface CncState {
+  theme: ThemeMode;
   activeWorkspace: WorkspaceTab;
+  camMode: CamPanelMode;
   toolEditorToolId: string;
   toolEditorSubTab: ToolEditorSubTab;
   toolEditorMaterialId: string;
@@ -268,14 +294,17 @@ export interface CncState {
   placement: PartPlacement;
   stock: StockConfig;
 
-  // CAM / Slicing
+  // CAM / Slicing & 3D Manual Edge Picking
   features: ExtractedFeature[];
+  selectableEdges: SelectableEdge[];
   operations: CamOperation[];
   primaryToolId: string;
   detailToolId: string | null;
   chamferToolId: string | null;
   sliceResult: SliceResult | null;
   selectedOpId: string | null;
+  pickingOpId: string | null;
+  pickChainMode: boolean;
 
   // Viewport & Simulator UI
   showBed: boolean;
@@ -296,8 +325,10 @@ export interface CncState {
   loadingMessage: string | null;
   errorMessage: string | null;
 
-  // Actions — Navigation
+  // Actions — Navigation & Theme
+  toggleTheme: () => void;
   setActiveWorkspace: (tab: WorkspaceTab) => void;
+  setCamMode: (mode: CamPanelMode) => void;
   setToolEditorState: (patch: {
     toolId?: string;
     subTab?: ToolEditorSubTab;
@@ -305,6 +336,14 @@ export interface CncState {
   }) => void;
   openToolMaterialConfig: (toolId: string, materialId: string) => void;
   openMaterialEditor: (materialId: string) => void;
+
+  // Actions — 3D Manual Edge Picking
+  startEdgePicking: (opId: string) => void;
+  stopEdgePicking: () => void;
+  setPickChainMode: (chain: boolean) => void;
+  togglePickEdge: (edgeId: string) => void;
+  clearPickedEdges: (opId: string) => void;
+  clearAllOperations: () => void;
 
   // Actions — Missing Profile Prompt & Defaults Approval
   setMissingProfilePrompt: (prompt: MissingProfilePrompt | null) => void;
@@ -342,7 +381,7 @@ export interface CncState {
   setDetailToolId: (id: string | null) => void;
   setChamferToolId: (id: string | null) => void;
   runAutoSlice: (skipPrompt?: boolean) => void;
-  addOperation: (type: OperationType) => void;
+  addOperation: (type: OperationType, geometryMode?: GeometryMode) => string;
   updateOperation: (id: string, patch: Partial<CamOperation>) => void;
   applyPresetToOperation: (opId: string, toolId: string) => void;
   deleteOperation: (id: string) => void;
@@ -392,6 +431,7 @@ const initialMaterial =
   savedLib.materials.find((m) => m.id === initialStock.materialId) ??
   savedLib.materials[0];
 const initialExtracted = extractFeaturesFromPart(initialSample, initialPlacement);
+const initialEdges = extractSelectableEdges(initialExtracted.features);
 const initialPrimaryTool =
   savedLib.tools.find((t) => t.type === 'flat-endmill' && t.diameter >= 5)?.id ??
   savedLib.tools[0].id;
@@ -421,11 +461,19 @@ const initialSlice = computeSlice({
   placement: initialPlacement,
   stock: initialStock,
   features: initialExtracted.features,
+  selectableEdges: initialEdges,
   operations: initialOps,
 });
 
+const initialTheme = loadSavedTheme();
+if (typeof document !== 'undefined') {
+  document.documentElement.dataset.theme = initialTheme;
+}
+
 export const useCncStore = create<CncState>((set, get) => ({
+  theme: initialTheme,
   activeWorkspace: 'slicer',
+  camMode: 'auto',
   toolEditorToolId: initialPrimaryTool,
   toolEditorSubTab: 'geometry',
   toolEditorMaterialId: initialStock.materialId,
@@ -444,12 +492,15 @@ export const useCncStore = create<CncState>((set, get) => ({
   stock: initialStock,
 
   features: initialExtracted.features,
+  selectableEdges: initialEdges,
   operations: initialOps,
   primaryToolId: initialPrimaryTool,
   detailToolId: initialDetailTool,
   chamferToolId: initialChamferTool,
   sliceResult: initialSlice,
   selectedOpId: null,
+  pickingOpId: null,
+  pickChainMode: true,
 
   showBed: true,
   showStock: true,
@@ -469,7 +520,96 @@ export const useCncStore = create<CncState>((set, get) => ({
   loadingMessage: null,
   errorMessage: null,
 
-  setActiveWorkspace: (tab) => set({ activeWorkspace: tab }),
+  toggleTheme: () =>
+    set((state) => {
+      const next: ThemeMode = state.theme === 'dark' ? 'light' : 'dark';
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, next);
+      } catch {
+        // ignore
+      }
+      if (typeof document !== 'undefined') {
+        document.documentElement.dataset.theme = next;
+      }
+      return { theme: next };
+    }),
+
+  setActiveWorkspace: (tab) => set({ activeWorkspace: tab, pickingOpId: null }),
+
+  setCamMode: (mode) => set({ camMode: mode }),
+
+  startEdgePicking: (opId) =>
+    set((state) => {
+      const operations = state.operations.map((op) =>
+        op.id === opId ? { ...op, geometryMode: 'manual' as const } : op
+      );
+      return {
+        pickingOpId: opId,
+        selectedOpId: opId,
+        operations,
+        showPartModel: true,
+        showStockSim: false,
+        sliceResult: computeSlice({ ...state, operations }),
+      };
+    }),
+
+  stopEdgePicking: () => set({ pickingOpId: null }),
+
+  setPickChainMode: (chain) => set({ pickChainMode: chain }),
+
+  togglePickEdge: (edgeId) =>
+    set((state) => {
+      const opId = state.pickingOpId;
+      if (!opId) return {};
+      const clicked = state.selectableEdges.find((e) => e.id === edgeId);
+      if (!clicked) return {};
+
+      const targetIds = state.pickChainMode
+        ? state.selectableEdges
+            .filter((e) => e.chainId === clicked.chainId)
+            .map((e) => e.id)
+        : [edgeId];
+
+      const operations = state.operations.map((op) => {
+        if (op.id !== opId) return op;
+        const current = new Set(op.selectedEdgeIds);
+        const allAlreadySelected = targetIds.every((id) => current.has(id));
+        if (allAlreadySelected) {
+          for (const id of targetIds) current.delete(id);
+        } else {
+          for (const id of targetIds) current.add(id);
+        }
+        return {
+          ...op,
+          geometryMode: 'manual' as const,
+          selectedEdgeIds: Array.from(current),
+        };
+      });
+
+      return {
+        operations,
+        sliceResult: computeSlice({ ...state, operations }),
+      };
+    }),
+
+  clearPickedEdges: (opId) =>
+    set((state) => {
+      const operations = state.operations.map((op) =>
+        op.id === opId ? { ...op, selectedEdgeIds: [] } : op
+      );
+      return {
+        operations,
+        sliceResult: computeSlice({ ...state, operations }),
+      };
+    }),
+
+  clearAllOperations: () =>
+    set((state) => ({
+      operations: [],
+      selectedOpId: null,
+      pickingOpId: null,
+      sliceResult: computeSlice({ ...state, operations: [] }),
+    })),
 
   setToolEditorState: (patch) =>
     set((state) => ({
@@ -630,6 +770,7 @@ export const useCncStore = create<CncState>((set, get) => ({
       if (orientChanged && state.part) {
         const mat = state.materials.find((m) => m.id === state.stock.materialId);
         const extracted = extractFeaturesFromPart(state.part, placement);
+        const edges = extractSelectableEdges(extracted.features);
         const ops = buildAutoSliceOperations({
           features: extracted.features,
           stock: state.stock,
@@ -643,11 +784,14 @@ export const useCncStore = create<CncState>((set, get) => ({
         return {
           placement,
           features: extracted.features,
+          selectableEdges: edges,
           operations: ops,
+          pickingOpId: null,
           sliceResult: computeSlice({
             ...state,
             placement,
             features: extracted.features,
+            selectableEdges: edges,
             operations: ops,
           }),
           simProgress: 1,
@@ -685,6 +829,7 @@ export const useCncStore = create<CncState>((set, get) => ({
       };
       const mat = state.materials.find((m) => m.id === nextStock.materialId);
       const extracted = extractFeaturesFromPart(part, nextPlacement);
+      const edges = extractSelectableEdges(extracted.features);
       const ops = buildAutoSliceOperations({
         features: extracted.features,
         stock: nextStock,
@@ -700,13 +845,16 @@ export const useCncStore = create<CncState>((set, get) => ({
         placement: nextPlacement,
         stock: nextStock,
         features: extracted.features,
+        selectableEdges: edges,
         operations: ops,
+        pickingOpId: null,
         sliceResult: computeSlice({
           ...state,
           part,
           placement: nextPlacement,
           stock: nextStock,
           features: extracted.features,
+          selectableEdges: edges,
           operations: ops,
         }),
         selectedOpId: null,
@@ -833,6 +981,7 @@ export const useCncStore = create<CncState>((set, get) => ({
 
       const mat = state.materials.find((m) => m.id === state.stock.materialId);
       const extracted = extractFeaturesFromPart(state.part, state.placement);
+      const edges = extractSelectableEdges(extracted.features);
       const ops = buildAutoSliceOperations({
         features: extracted.features,
         stock: state.stock,
@@ -845,10 +994,13 @@ export const useCncStore = create<CncState>((set, get) => ({
       });
       return {
         features: extracted.features,
+        selectableEdges: edges,
         operations: ops,
+        pickingOpId: null,
         sliceResult: computeSlice({
           ...state,
           features: extracted.features,
+          selectableEdges: edges,
           operations: ops,
         }),
         showToolpaths: true,
@@ -857,7 +1009,8 @@ export const useCncStore = create<CncState>((set, get) => ({
       };
     }),
 
-  addOperation: (type) =>
+  addOperation: (type, geometryMode = 'auto') => {
+    const newId = `op-custom-${Date.now()}`;
     set((state) => {
       const preferredTool =
         type === 'chamfer'
@@ -874,40 +1027,48 @@ export const useCncStore = create<CncState>((set, get) => ({
       );
 
       let featureIds: string[] = [];
-      if (type === 'pocket') {
-        featureIds = state.features
-          .filter((f) => f.kind === 'pocket')
-          .map((f) => f.id);
-      } else if (type === 'bore') {
-        featureIds = state.features
-          .filter((f) => f.kind === 'bore')
-          .map((f) => f.id);
-      } else if (type === 'contour') {
-        featureIds = state.features
-          .filter((f) => f.kind === 'outer-contour')
-          .map((f) => f.id);
-      } else if (type === 'chamfer') {
-        const maxTopZ = Math.max(...state.features.map((f) => f.topZ), 0);
-        featureIds = state.features
-          .filter((f) => Math.abs(f.topZ - maxTopZ) < 0.25)
-          .map((f) => f.id);
+      if (geometryMode === 'auto') {
+        if (type === 'pocket') {
+          featureIds = state.features
+            .filter((f) => f.kind === 'pocket')
+            .map((f) => f.id);
+        } else if (type === 'bore') {
+          featureIds = state.features
+            .filter((f) => f.kind === 'bore')
+            .map((f) => f.id);
+        } else if (type === 'contour') {
+          featureIds = state.features
+            .filter((f) => f.kind === 'outer-contour')
+            .map((f) => f.id);
+        } else if (type === 'chamfer') {
+          const maxTopZ = Math.max(...state.features.map((f) => f.topZ), 0);
+          featureIds = state.features
+            .filter((f) => Math.abs(f.topZ - maxTopZ) < 0.25)
+            .map((f) => f.id);
+        }
       }
 
       const labels: Record<OperationType, string> = {
         facing: 'Face Top',
         pocket: '2D Pocket',
         bore: 'Helical Bore',
-        contour: 'Outer Contour',
+        contour: '2D Contour',
         chamfer: 'Edge Chamfer',
       };
 
       const newOp: CamOperation = {
-        id: `op-custom-${Date.now()}`,
-        name: labels[type],
+        id: newId,
+        name:
+          geometryMode === 'manual' && type !== 'facing'
+            ? `${labels[type]} (Manual)`
+            : labels[type],
         type,
         enabled: true,
         toolId: preferredTool.id,
         featureIds,
+        geometryMode: type === 'facing' ? 'auto' : geometryMode,
+        selectedEdgeIds: [],
+        contourSide: 'outside',
         rpm: recipe.rpm,
         feedRate: recipe.feedRate,
         plungeRate: recipe.plungeRate,
@@ -927,12 +1088,18 @@ export const useCncStore = create<CncState>((set, get) => ({
       };
 
       const operations = [...state.operations, newOp];
+      const startPick = geometryMode === 'manual' && type !== 'facing';
       return {
         operations,
-        selectedOpId: newOp.id,
+        selectedOpId: newId,
+        pickingOpId: startPick ? newId : state.pickingOpId,
+        showPartModel: startPick ? true : state.showPartModel,
+        showStockSim: startPick ? false : state.showStockSim,
         sliceResult: computeSlice({ ...state, operations }),
       };
-    }),
+    });
+    return newId;
+  },
 
   updateOperation: (id, patch) =>
     set((state) => {

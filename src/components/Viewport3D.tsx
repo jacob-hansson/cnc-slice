@@ -14,6 +14,8 @@ import { StockBlock } from './StockBlock';
 import { StockSimulationMesh } from './StockSimulationMesh';
 import { PartMesh } from './PartMesh';
 import { ToolpathViewer } from './ToolpathViewer';
+import { EdgePickerOverlay } from './EdgePickerOverlay';
+import { EdgePickerHud } from './EdgePickerHud';
 import { SimulatorBar } from './SimulatorBar';
 
 // Enforce native CNC Z-Up coordinate system globally in Three.js
@@ -95,6 +97,7 @@ export function Viewport3D() {
   const setLoading = useCncStore((s) => s.setLoading);
   const setError = useCncStore((s) => s.setError);
   const loadingMessage = useCncStore((s) => s.loadingMessage);
+  const theme = useCncStore((s) => s.theme);
 
   const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -131,26 +134,28 @@ export function Viewport3D() {
         camera={{ position: [420, -180, 260], up: [0, 0, 1], fov: 40, near: 1, far: 15000 }}
         gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping }}
       >
-        <color attach="background" args={['#0c0d10']} />
-        <ambientLight intensity={0.45} />
+        <color attach="background" args={[theme === 'light' ? '#e5e9f0' : '#0c0d10']} />
+        <ambientLight intensity={theme === 'light' ? 0.65 : 0.45} />
         <directionalLight
           position={[600, -400, 900]}
-          intensity={1.35}
+          intensity={theme === 'light' ? 1.45 : 1.35}
           castShadow
           shadow-mapSize-width={2048}
           shadow-mapSize-height={2048}
         />
         <directionalLight position={[-500, 700, 400]} intensity={0.45} color="#93c5fd" />
-        <Environment preset="warehouse" environmentIntensity={0.35} />
+        <Environment preset="warehouse" environmentIntensity={theme === 'light' ? 0.45 : 0.35} />
 
         <MachineBed />
         <StockBlock />
         <StockSimulationMesh />
         <PartMesh />
+        <EdgePickerOverlay />
         <ToolpathViewer />
         <CameraRig />
       </Canvas>
 
+      <EdgePickerHud />
       <SimulatorBar />
 
       {/* Drag & drop overlay */}

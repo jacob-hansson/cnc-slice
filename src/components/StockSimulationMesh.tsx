@@ -83,7 +83,7 @@ export function StockSimulationMesh() {
       stockDims.width,
       stockDims.depth,
       stockDims.thickness,
-      simHighRes ? 105000 : 52000
+      simHighRes ? 260000 : 125000
     );
   }, [
     showStockSim,
