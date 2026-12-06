@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import {
+  createBlankMaterial,
   createBlankTool,
   DEFAULT_MACHINES,
   DEFAULT_MATERIALS,
@@ -35,10 +36,34 @@ import type {
 } from '../types/cam';
 
 export type CameraPreset = 'iso' | 'top' | 'front' | 'right' | 'stock';
-export type WorkspaceTab = 'slicer' | 'tools';
+export type WorkspaceTab = 'slicer' | 'tools' | 'materials';
 export type ToolEditorSubTab = 'geometry' | 'materials';
 
-const STORAGE_KEY = 'cnc-slice-user-library-v2';
+export interface MissingProfilePrompt {
+  reason: 'auto-slice' | 'material-change' | 'tool-select' | 'export';
+  materialId: string;
+  missingToolIds: string[];
+  /** Optional callback key if user clicked Export */
+  triggerExportAfter?: boolean;
+}
+
+const STORAGE_KEY = 'cnc-slice-user-library-v3';
+
+function hydrateMaterial(raw: Partial<MaterialDef>, fallbackIdx: number): MaterialDef {
+  const blank = createBlankMaterial(raw.category ?? 'wood');
+  return {
+    ...blank,
+    ...raw,
+    id: raw.id ?? `mat-${fallbackIdx}`,
+    name: raw.name ?? blank.name,
+    texture: raw.texture ?? blank.texture,
+    coolant: raw.coolant ?? blank.coolant,
+    defaults: {
+      ...blank.defaults,
+      ...(raw.defaults ?? {}),
+    },
+  };
+}
 
 function loadSavedLibrary(): {
   tools: ToolDef[];
@@ -62,7 +87,9 @@ function loadSavedLibrary(): {
           : DEFAULT_TOOLS,
       materials:
         Array.isArray(parsed.materials) && parsed.materials.length > 0
-          ? parsed.materials
+          ? parsed.materials.map((m: Partial<MaterialDef>, i: number) =>
+              hydrateMaterial(m, i)
+            )
           : DEFAULT_MATERIALS,
       presets:
         Array.isArray(parsed.presets) && parsed.presets.length > 0
@@ -86,8 +113,12 @@ function saveLibrary(
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ tools, materials, presets }));
   } catch {
-    // ignore quota errors
+    // ignore storage quota errors
   }
+}
+
+export function approvalKey(toolId: string, materialId: string): string {
+  return `${toolId}::${materialId}`;
 }
 
 export function getOrientedPartSize(
@@ -148,6 +179,7 @@ function computeSlice(state: {
   materials: MaterialDef[];
   tools: ToolDef[];
   presets: MaterialCutPreset[];
+  approvedDefaults: Record<string, true>;
   part: LoadedPart | null;
   placement: PartPlacement;
   stock: StockConfig;
@@ -174,16 +206,18 @@ function computeSlice(state: {
     const tool = state.tools.find((t) => t.id === op.toolId) ?? state.tools[0];
     const tp = generateOperationToolpath(op, tool, state.features, wcs, partSize[2]);
 
-    // Check Bambu-style missing Tool × Material profile warning
     const matStatus = getToolMaterialStatus(
       state.presets,
       tool.id,
       state.stock.materialId,
       op.type
     );
-    if (!matStatus.hasMaterialProfile) {
+    const isApprovedDefault = Boolean(
+      state.approvedDefaults[approvalKey(tool.id, state.stock.materialId)]
+    );
+    if (!matStatus.hasMaterialProfile && !isApprovedDefault) {
       tp.warnings.unshift(
-        `"${tool.name}" has no ${material.name} profile — using conservative fallback speeds.`
+        `"${tool.name}" has no ${material.name} profile — using ${material.name} defaults.`
       );
     }
     return tp;
@@ -218,12 +252,17 @@ export interface CncState {
   toolEditorToolId: string;
   toolEditorSubTab: ToolEditorSubTab;
   toolEditorMaterialId: string;
+  materialEditorId: string;
 
   machines: MachineProfile[];
   activeMachineId: string;
   materials: MaterialDef[];
   tools: ToolDef[];
   presets: MaterialCutPreset[];
+
+  /** Approved "use material defaults" choices keyed by `${toolId}::${materialId}` */
+  approvedDefaults: Record<string, true>;
+  missingProfilePrompt: MissingProfilePrompt | null;
 
   part: LoadedPart | null;
   placement: PartPlacement;
@@ -265,6 +304,12 @@ export interface CncState {
     materialId?: string;
   }) => void;
   openToolMaterialConfig: (toolId: string, materialId: string) => void;
+  openMaterialEditor: (materialId: string) => void;
+
+  // Actions — Missing Profile Prompt & Defaults Approval
+  setMissingProfilePrompt: (prompt: MissingProfilePrompt | null) => void;
+  approveMaterialDefaultsForTools: (toolIds: string[], materialId: string) => void;
+  saveMaterialDefaultsToTools: (toolIds: string[], materialId: string) => void;
 
   // Actions — Setup
   setActiveMachine: (id: string) => void;
@@ -296,7 +341,7 @@ export interface CncState {
   setPrimaryToolId: (id: string) => void;
   setDetailToolId: (id: string | null) => void;
   setChamferToolId: (id: string | null) => void;
-  runAutoSlice: () => void;
+  runAutoSlice: (skipPrompt?: boolean) => void;
   addOperation: (type: OperationType) => void;
   updateOperation: (id: string, patch: Partial<CamOperation>) => void;
   applyPresetToOperation: (opId: string, toolId: string) => void;
@@ -309,7 +354,13 @@ export interface CncState {
   duplicateTool: (id: string) => string | null;
   updateTool: (id: string, patch: Partial<ToolDef>) => void;
   deleteTool: (id: string) => void;
+
+  createMaterial: (category?: MaterialDef['category']) => string;
+  duplicateMaterial: (id: string) => string | null;
+  updateMaterial: (id: string, patch: Partial<MaterialDef>) => void;
+  deleteMaterial: (id: string) => void;
   addMaterial: (mat: Omit<MaterialDef, 'id'>) => string;
+
   upsertPreset: (preset: MaterialCutPreset) => void;
   enableMaterialProfileForTool: (toolId: string, materialId: string) => void;
   removeMaterialProfileForTool: (toolId: string, materialId: string) => void;
@@ -322,7 +373,6 @@ export interface CncState {
   setSimSpeed: (speed: number) => void;
 }
 
-// Bootstrap with Sample Mobula Plate already sliced (including 90° Chamfer!)
 const savedLib = loadSavedLibrary();
 const initialSample = createSampleMobulaPlate();
 const initialPlacement: PartPlacement = {
@@ -338,6 +388,9 @@ const initialStock: StockConfig = {
   depth: Math.round(initialSample.size[1] + 30),
   thickness: Math.ceil(initialSample.size[2] + 0.5),
 };
+const initialMaterial =
+  savedLib.materials.find((m) => m.id === initialStock.materialId) ??
+  savedLib.materials[0];
 const initialExtracted = extractFeaturesFromPart(initialSample, initialPlacement);
 const initialPrimaryTool =
   savedLib.tools.find((t) => t.type === 'flat-endmill' && t.diameter >= 5)?.id ??
@@ -352,6 +405,7 @@ const initialOps = buildAutoSliceOperations({
   stock: initialStock,
   tools: savedLib.tools,
   presets: savedLib.presets,
+  material: initialMaterial,
   primaryToolId: initialPrimaryTool,
   detailToolId: initialDetailTool,
   chamferToolId: initialChamferTool,
@@ -362,6 +416,7 @@ const initialSlice = computeSlice({
   materials: savedLib.materials,
   tools: savedLib.tools,
   presets: savedLib.presets,
+  approvedDefaults: {},
   part: initialSample,
   placement: initialPlacement,
   stock: initialStock,
@@ -374,12 +429,15 @@ export const useCncStore = create<CncState>((set, get) => ({
   toolEditorToolId: initialPrimaryTool,
   toolEditorSubTab: 'geometry',
   toolEditorMaterialId: initialStock.materialId,
+  materialEditorId: initialStock.materialId,
 
   machines: DEFAULT_MACHINES,
   activeMachineId: DEFAULT_MACHINES[0].id,
   materials: savedLib.materials,
   tools: savedLib.tools,
   presets: savedLib.presets,
+  approvedDefaults: {},
+  missingProfilePrompt: null,
 
   part: initialSample,
   placement: initialPlacement,
@@ -426,7 +484,58 @@ export const useCncStore = create<CncState>((set, get) => ({
       toolEditorToolId: toolId,
       toolEditorSubTab: 'materials',
       toolEditorMaterialId: materialId,
+      missingProfilePrompt: null,
     }),
+
+  openMaterialEditor: (materialId) =>
+    set({
+      activeWorkspace: 'materials',
+      materialEditorId: materialId,
+      missingProfilePrompt: null,
+    }),
+
+  setMissingProfilePrompt: (prompt) => set({ missingProfilePrompt: prompt }),
+
+  approveMaterialDefaultsForTools: (toolIds, materialId) =>
+    set((state) => {
+      const approvedDefaults = { ...state.approvedDefaults };
+      for (const tid of toolIds) {
+        approvedDefaults[approvalKey(tid, materialId)] = true;
+      }
+      const mat = state.materials.find((m) => m.id === materialId);
+      // Re-apply speeds from material defaults for any ops using those tools
+      const operations = state.operations.map((op) => {
+        if (!toolIds.includes(op.toolId)) return op;
+        const tool = state.tools.find((t) => t.id === op.toolId);
+        if (!tool) return op;
+        const recipe = resolveCutPreset(state.presets, materialId, tool, op.type, mat);
+        return {
+          ...op,
+          rpm: recipe.rpm,
+          feedRate: recipe.feedRate,
+          plungeRate: recipe.plungeRate,
+          rampAngleDeg: recipe.rampAngleDeg,
+          stepdown: recipe.stepdown,
+          stepoverPct: recipe.stepoverPct,
+          finishingAllowance:
+            op.type === 'facing' || op.type === 'chamfer' ? 0 : recipe.finishingAllowance,
+          climbMilling: recipe.climbMilling,
+        };
+      });
+      return {
+        approvedDefaults,
+        operations,
+        missingProfilePrompt: null,
+        sliceResult: computeSlice({ ...state, approvedDefaults, operations }),
+      };
+    }),
+
+  saveMaterialDefaultsToTools: (toolIds, materialId) => {
+    for (const tid of toolIds) {
+      get().enableMaterialProfileForTool(tid, materialId);
+    }
+    set({ missingProfilePrompt: null });
+  },
 
   setActiveMachine: (id) =>
     set((state) => ({
@@ -448,13 +557,21 @@ export const useCncStore = create<CncState>((set, get) => ({
   updateStock: (patch) =>
     set((state) => {
       const stock = { ...state.stock, ...patch };
-      // If material changed, auto-refresh speeds of all operations from the matching Tool × Material profiles!
       let operations = state.operations;
+      let missingProfilePrompt = state.missingProfilePrompt;
+
       if (patch.materialId && patch.materialId !== state.stock.materialId) {
+        const mat = state.materials.find((m) => m.id === stock.materialId);
         operations = state.operations.map((op) => {
           const tool = state.tools.find((t) => t.id === op.toolId);
           if (!tool) return op;
-          const recipe = resolveCutPreset(state.presets, stock.materialId, tool, op.type);
+          const recipe = resolveCutPreset(
+            state.presets,
+            stock.materialId,
+            tool,
+            op.type,
+            mat
+          );
           return {
             ...op,
             rpm: recipe.rpm,
@@ -470,10 +587,34 @@ export const useCncStore = create<CncState>((set, get) => ({
             climbMilling: recipe.climbMilling,
           };
         });
+
+        // Check if any active tool lacks a profile for the newly selected material & isn't approved yet!
+        const missingIds = Array.from(
+          new Set(
+            operations
+              .filter((o) => o.enabled)
+              .map((o) => o.toolId)
+              .filter(
+                (tid) =>
+                  !getToolMaterialStatus(state.presets, tid, stock.materialId)
+                    .hasMaterialProfile &&
+                  !state.approvedDefaults[approvalKey(tid, stock.materialId)]
+              )
+          )
+        );
+        if (missingIds.length > 0) {
+          missingProfilePrompt = {
+            reason: 'material-change',
+            materialId: stock.materialId,
+            missingToolIds: missingIds,
+          };
+        }
       }
+
       return {
         stock,
         operations,
+        missingProfilePrompt,
         sliceResult: computeSlice({ ...state, stock, operations }),
       };
     }),
@@ -487,12 +628,14 @@ export const useCncStore = create<CncState>((set, get) => ({
         patch.rotationZ !== undefined;
 
       if (orientChanged && state.part) {
+        const mat = state.materials.find((m) => m.id === state.stock.materialId);
         const extracted = extractFeaturesFromPart(state.part, placement);
         const ops = buildAutoSliceOperations({
           features: extracted.features,
           stock: state.stock,
           tools: state.tools,
           presets: state.presets,
+          material: mat,
           primaryToolId: state.primaryToolId,
           detailToolId: state.detailToolId,
           chamferToolId: state.chamferToolId,
@@ -540,12 +683,14 @@ export const useCncStore = create<CncState>((set, get) => ({
           Math.ceil(part.size[2])
         ),
       };
+      const mat = state.materials.find((m) => m.id === nextStock.materialId);
       const extracted = extractFeaturesFromPart(part, nextPlacement);
       const ops = buildAutoSliceOperations({
         features: extracted.features,
         stock: nextStock,
         tools: state.tools,
         presets: state.presets,
+        material: mat,
         primaryToolId: state.primaryToolId,
         detailToolId: state.detailToolId,
         chamferToolId: state.chamferToolId,
@@ -583,7 +728,6 @@ export const useCncStore = create<CncState>((set, get) => ({
   toggleDisplay: (key) =>
     set((state) => {
       const nextVal = !state[key];
-      // UX polish: when enabling Stock Sim, automatically hide solid CAD PartModel so you see the carved billet cleanly (user can toggle PartModel back on to inspect overlay!)
       if (key === 'showStockSim' && nextVal) {
         return { showStockSim: true, showPartModel: false };
       }
@@ -600,19 +744,101 @@ export const useCncStore = create<CncState>((set, get) => ({
 
   setShowGcodeModal: (open) => set({ showGcodeModal: open }),
 
-  setPrimaryToolId: (id) => set({ primaryToolId: id }),
-  setDetailToolId: (id) => set({ detailToolId: id }),
-  setChamferToolId: (id) => set({ chamferToolId: id }),
+  setPrimaryToolId: (id) =>
+    set((state) => {
+      const unapprovedMissing =
+        !getToolMaterialStatus(state.presets, id, state.stock.materialId)
+          .hasMaterialProfile &&
+        !state.approvedDefaults[approvalKey(id, state.stock.materialId)];
+      return {
+        primaryToolId: id,
+        missingProfilePrompt: unapprovedMissing
+          ? {
+              reason: 'tool-select',
+              materialId: state.stock.materialId,
+              missingToolIds: [id],
+            }
+          : state.missingProfilePrompt,
+      };
+    }),
 
-  runAutoSlice: () =>
+  setDetailToolId: (id) =>
+    set((state) => {
+      const unapprovedMissing =
+        Boolean(id) &&
+        !getToolMaterialStatus(state.presets, id!, state.stock.materialId)
+          .hasMaterialProfile &&
+        !state.approvedDefaults[approvalKey(id!, state.stock.materialId)];
+      return {
+        detailToolId: id,
+        missingProfilePrompt: unapprovedMissing
+          ? {
+              reason: 'tool-select',
+              materialId: state.stock.materialId,
+              missingToolIds: [id!],
+            }
+          : state.missingProfilePrompt,
+      };
+    }),
+
+  setChamferToolId: (id) =>
+    set((state) => {
+      const unapprovedMissing =
+        Boolean(id) &&
+        !getToolMaterialStatus(state.presets, id!, state.stock.materialId)
+          .hasMaterialProfile &&
+        !state.approvedDefaults[approvalKey(id!, state.stock.materialId)];
+      return {
+        chamferToolId: id,
+        missingProfilePrompt: unapprovedMissing
+          ? {
+              reason: 'tool-select',
+              materialId: state.stock.materialId,
+              missingToolIds: [id!],
+            }
+          : state.missingProfilePrompt,
+      };
+    }),
+
+  runAutoSlice: (skipPrompt = false) =>
     set((state) => {
       if (!state.part) return {};
+      const selectedTools = [
+        state.primaryToolId,
+        state.detailToolId,
+        state.chamferToolId,
+      ].filter((id): id is string => Boolean(id));
+
+      if (!skipPrompt) {
+        const missingIds = Array.from(
+          new Set(
+            selectedTools.filter(
+              (tid) =>
+                !getToolMaterialStatus(state.presets, tid, state.stock.materialId)
+                  .hasMaterialProfile &&
+                !state.approvedDefaults[approvalKey(tid, state.stock.materialId)]
+            )
+          )
+        );
+        if (missingIds.length > 0) {
+          return {
+            missingProfilePrompt: {
+              reason: 'auto-slice',
+              materialId: state.stock.materialId,
+              missingToolIds: missingIds,
+            },
+          };
+        }
+      }
+
+      const mat = state.materials.find((m) => m.id === state.stock.materialId);
       const extracted = extractFeaturesFromPart(state.part, state.placement);
       const ops = buildAutoSliceOperations({
         features: extracted.features,
         stock: state.stock,
         tools: state.tools,
         presets: state.presets,
+        material: mat,
         primaryToolId: state.primaryToolId,
         detailToolId: state.detailToolId,
         chamferToolId: state.chamferToolId,
@@ -638,12 +864,13 @@ export const useCncStore = create<CncState>((set, get) => ({
           ? state.tools.find((t) => t.type === 'chamfer' || t.type === 'roundover') ??
             state.tools[0]
           : state.tools.find((t) => t.id === state.primaryToolId) ?? state.tools[0];
-
+      const mat = state.materials.find((m) => m.id === state.stock.materialId);
       const recipe = resolveCutPreset(
         state.presets,
         state.stock.materialId,
         preferredTool,
-        type
+        type,
+        mat
       );
 
       let featureIds: string[] = [];
@@ -722,13 +949,15 @@ export const useCncStore = create<CncState>((set, get) => ({
     set((state) => {
       const tool = state.tools.find((t) => t.id === toolId);
       if (!tool) return {};
+      const mat = state.materials.find((m) => m.id === state.stock.materialId);
       const operations = state.operations.map((op) => {
         if (op.id !== opId) return op;
         const recipe = resolveCutPreset(
           state.presets,
           state.stock.materialId,
           tool,
-          op.type
+          op.type,
+          mat
         );
         return {
           ...op,
@@ -746,8 +975,21 @@ export const useCncStore = create<CncState>((set, get) => ({
           climbMilling: recipe.climbMilling,
         };
       });
+
+      const unapprovedMissing =
+        !getToolMaterialStatus(state.presets, toolId, state.stock.materialId)
+          .hasMaterialProfile &&
+        !state.approvedDefaults[approvalKey(toolId, state.stock.materialId)];
+
       return {
         operations,
+        missingProfilePrompt: unapprovedMissing
+          ? {
+              reason: 'tool-select',
+              materialId: state.stock.materialId,
+              missingToolIds: [toolId],
+            }
+          : state.missingProfilePrompt,
         sliceResult: computeSlice({ ...state, operations }),
       };
     }),
@@ -846,13 +1088,91 @@ export const useCncStore = create<CncState>((set, get) => ({
       };
     }),
 
+  createMaterial: (category = 'wood') => {
+    const id = `mat-${Date.now()}`;
+    const blank = createBlankMaterial(category);
+    const newMat: MaterialDef = { ...blank, id };
+    set((state) => {
+      const materials = [...state.materials, newMat];
+      saveLibrary(state.tools, materials, state.presets);
+      return {
+        materials,
+        materialEditorId: id,
+        toolEditorMaterialId: id,
+      };
+    });
+    return id;
+  },
+
+  duplicateMaterial: (id) => {
+    const state = get();
+    const src = state.materials.find((m) => m.id === id);
+    if (!src) return null;
+    const newId = `mat-${Date.now()}`;
+    const copy: MaterialDef = {
+      ...src,
+      id: newId,
+      name: `${src.name} (Copy)`,
+      defaults: { ...src.defaults },
+    };
+    const materials = [...state.materials, copy];
+    saveLibrary(state.tools, materials, state.presets);
+    set({ materials, materialEditorId: newId });
+    return newId;
+  },
+
+  updateMaterial: (id, patch) =>
+    set((state) => {
+      const materials = state.materials.map((m) =>
+        m.id === id
+          ? {
+              ...m,
+              ...patch,
+              defaults: patch.defaults
+                ? { ...m.defaults, ...patch.defaults }
+                : m.defaults,
+            }
+          : m
+      );
+      saveLibrary(state.tools, materials, state.presets);
+      return {
+        materials,
+        sliceResult: computeSlice({ ...state, materials }),
+      };
+    }),
+
+  deleteMaterial: (id) =>
+    set((state) => {
+      if (state.materials.length <= 1) return {};
+      const materials = state.materials.filter((m) => m.id !== id);
+      const presets = state.presets.filter((p) => p.materialId !== id);
+      const fallbackMatId = materials[0].id;
+      const stock =
+        state.stock.materialId === id
+          ? { ...state.stock, materialId: fallbackMatId }
+          : state.stock;
+      saveLibrary(state.tools, materials, presets);
+      return {
+        materials,
+        presets,
+        stock,
+        materialEditorId:
+          state.materialEditorId === id ? fallbackMatId : state.materialEditorId,
+        toolEditorMaterialId:
+          state.toolEditorMaterialId === id
+            ? fallbackMatId
+            : state.toolEditorMaterialId,
+        sliceResult: computeSlice({ ...state, materials, presets, stock }),
+      };
+    }),
+
   addMaterial: (matData) => {
     const id = `mat-${Date.now()}`;
     const newMat: MaterialDef = { ...matData, id };
     set((state) => {
       const materials = [...state.materials, newMat];
       saveLibrary(state.tools, materials, state.presets);
-      return { materials, toolEditorMaterialId: id };
+      return { materials, materialEditorId: id, toolEditorMaterialId: id };
     });
     return id;
   },
@@ -873,6 +1193,7 @@ export const useCncStore = create<CncState>((set, get) => ({
   enableMaterialProfileForTool: (toolId, materialId) =>
     set((state) => {
       const tool = state.tools.find((t) => t.id === toolId);
+      const mat = state.materials.find((m) => m.id === materialId);
       if (!tool) return {};
       const alreadyHas = state.presets.some(
         (p) => p.toolId === toolId && p.materialId === materialId
@@ -887,9 +1208,9 @@ export const useCncStore = create<CncState>((set, get) => ({
           : ['contour', 'pocket', 'bore', 'facing'];
 
       const added: MaterialCutPreset[] = defaultOps.map((op, i) => {
-        const fb = resolveCutPreset([], materialId, tool, op);
+        const fb = resolveCutPreset([], materialId, tool, op, mat);
         return {
-          id: `preset-${Date.now()}-${i}`,
+          id: `preset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${i}`,
           materialId,
           toolId,
           operation: op,
@@ -941,7 +1262,9 @@ export const useCncStore = create<CncState>((set, get) => ({
         tools: DEFAULT_TOOLS,
         materials: DEFAULT_MATERIALS,
         presets: DEFAULT_PRESETS,
+        approvedDefaults: {},
         toolEditorToolId: DEFAULT_TOOLS[0].id,
+        materialEditorId: DEFAULT_MATERIALS[0].id,
         primaryToolId: DEFAULT_TOOLS[0].id,
         detailToolId: DEFAULT_TOOLS[1].id,
         chamferToolId: DEFAULT_TOOLS[2].id,
@@ -950,6 +1273,7 @@ export const useCncStore = create<CncState>((set, get) => ({
           tools: DEFAULT_TOOLS,
           materials: DEFAULT_MATERIALS,
           presets: DEFAULT_PRESETS,
+          approvedDefaults: {},
         }),
       };
     }),

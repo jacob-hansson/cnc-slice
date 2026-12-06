@@ -14,7 +14,8 @@ import {
 import { useCncStore } from '../store/useCncStore';
 import { TOOL_TYPE_LABELS } from '../data/defaults';
 import { ToolProfileSvg } from './ToolProfileSvg';
-import type { MaterialDef, OperationType, ToolType } from '../types/cam';
+import { MaterialSwatchIcon } from './MaterialSwatchIcon';
+import type { OperationType, ToolType } from '../types/cam';
 
 const ALL_TOOL_TYPES: ToolType[] = [
   'flat-endmill',
@@ -37,11 +38,6 @@ const ALL_OPS: Array<{ type: OperationType; label: string }> = [
 
 export function ToolLibraryView() {
   const [showNewToolMenu, setShowNewToolMenu] = useState(false);
-  const [showNewMatForm, setShowNewMatForm] = useState(false);
-  const [newMatName, setNewMatName] = useState('');
-  const [newMatCategory, setNewMatCategory] =
-    useState<MaterialDef['category']>('metal');
-  const [newMatColor, setNewMatColor] = useState('#94a3b8');
 
   const tools = useCncStore((s) => s.tools);
   const materials = useCncStore((s) => s.materials);
@@ -58,7 +54,7 @@ export function ToolLibraryView() {
   const duplicateTool = useCncStore((s) => s.duplicateTool);
   const updateTool = useCncStore((s) => s.updateTool);
   const deleteTool = useCncStore((s) => s.deleteTool);
-  const addMaterial = useCncStore((s) => s.addMaterial);
+  const createMaterial = useCncStore((s) => s.createMaterial);
   const upsertPreset = useCncStore((s) => s.upsertPreset);
   const deletePreset = useCncStore((s) => s.deletePreset);
   const enableMaterialProfileForTool = useCncStore(
@@ -79,20 +75,6 @@ export function ToolLibraryView() {
   const configuredMaterialIds = new Set(
     presets.filter((p) => p.toolId === selectedTool.id).map((p) => p.materialId)
   );
-
-  const handleAddCustomMaterial = () => {
-    const trimmed = newMatName.trim();
-    if (!trimmed) return;
-    addMaterial({
-      name: trimmed,
-      category: newMatCategory,
-      color: newMatColor,
-      roughness: newMatCategory === 'metal' ? 0.32 : newMatCategory === 'wood' ? 0.85 : 0.42,
-      metalness: newMatCategory === 'metal' ? 0.8 : 0.05,
-    });
-    setNewMatName('');
-    setShowNewMatForm(false);
-  };
 
   const handleAddOpOverride = (opType: OperationType) => {
     const base = toolMatPresets[0];
@@ -524,51 +506,16 @@ export function ToolLibraryView() {
                     Materials for This Tool
                   </h3>
                   <button
-                    onClick={() => setShowNewMatForm((v) => !v)}
-                    className="flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 px-2 py-0.5 text-[10px] text-sky-300 cursor-pointer"
+                    onClick={() => {
+                      createMaterial('wood');
+                      setActiveWorkspace('materials');
+                    }}
+                    className="flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 px-2 py-0.5 text-[10px] text-amber-300 cursor-pointer"
                   >
                     <Plus className="w-3 h-3" />
                     New Material
                   </button>
                 </div>
-
-                {showNewMatForm && (
-                  <div className="rounded-xl border border-sky-500/40 bg-zinc-900 p-3 space-y-2">
-                    <input
-                      type="text"
-                      placeholder="Material name (e.g. Carbon Fiber)"
-                      value={newMatName}
-                      onChange={(e) => setNewMatName(e.target.value)}
-                      className="w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
-                    />
-                    <div className="flex items-center gap-2">
-                      <select
-                        value={newMatCategory}
-                        onChange={(e) =>
-                          setNewMatCategory(e.target.value as MaterialDef['category'])
-                        }
-                        className="flex-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200"
-                      >
-                        <option value="metal">Metal</option>
-                        <option value="plastic">Plastic</option>
-                        <option value="wood">Wood</option>
-                        <option value="composite">Composite</option>
-                      </select>
-                      <input
-                        type="color"
-                        value={newMatColor}
-                        onChange={(e) => setNewMatColor(e.target.value)}
-                        className="h-7 w-9 rounded border border-zinc-700 bg-zinc-950 cursor-pointer"
-                      />
-                      <button
-                        onClick={handleAddCustomMaterial}
-                        className="rounded bg-sky-500 hover:bg-sky-400 px-2.5 py-1 text-xs font-semibold text-zinc-950 cursor-pointer"
-                      >
-                        Add
-                      </button>
-                    </div>
-                  </div>
-                )}
 
                 <div className="space-y-1.5">
                   {materials.map((m) => {
@@ -579,17 +526,14 @@ export function ToolLibraryView() {
                       <button
                         key={m.id}
                         onClick={() => setToolEditorState({ materialId: m.id })}
-                        className={`w-full flex items-center justify-between rounded-xl border px-3 py-2.5 text-left transition-all cursor-pointer ${
+                        className={`w-full flex items-center justify-between rounded-xl border px-2.5 py-2 text-left transition-all cursor-pointer ${
                           isSelected
                             ? 'border-amber-500/70 bg-amber-500/10'
                             : 'border-zinc-800/90 bg-zinc-900/50 hover:border-zinc-700'
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <span
-                            className="h-3 w-3 rounded-full shrink-0 border border-white/20"
-                            style={{ backgroundColor: m.color }}
-                          />
+                          <MaterialSwatchIcon material={m} size={30} />
                           <div className="min-w-0">
                             <div className="text-xs font-medium text-zinc-100 truncate flex items-center gap-1.5">
                               {m.name}

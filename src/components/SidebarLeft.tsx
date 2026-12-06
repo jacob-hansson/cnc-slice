@@ -16,6 +16,8 @@ import {
   useCncStore,
 } from '../store/useCncStore';
 import { loadCadFile } from '../geometry/loaders';
+import { COOLANT_LABELS } from '../data/defaults';
+import { MaterialSwatchIcon } from './MaterialSwatchIcon';
 import type { XYOriginMode } from '../types/cam';
 
 type SidebarTab = 'setup' | 'machine';
@@ -42,7 +44,10 @@ export function SidebarLeft() {
   const setLoading = useCncStore((s) => s.setLoading);
   const setError = useCncStore((s) => s.setError);
   const errorMessage = useCncStore((s) => s.errorMessage);
-  const setActiveWorkspace = useCncStore((s) => s.setActiveWorkspace);
+  const openMaterialEditor = useCncStore((s) => s.openMaterialEditor);
+
+  const activeMaterial =
+    materials.find((m) => m.id === stock.materialId) ?? materials[0];
 
   const machine = machines.find((m) => m.id === activeMachineId) ?? machines[0];
   const stockDims = getEffectiveStockDims(stock, part, placement);
@@ -153,28 +158,42 @@ export function SidebarLeft() {
             {/* Stock & Z0 Setup */}
             <Section title="Stock & Probe Z0">
               <div className="space-y-2.5">
-                <div>
-                  <div className="flex items-center justify-between mb-1">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
                     <label className="text-[11px] text-zinc-400">Stock Material</label>
                     <button
-                      onClick={() => setActiveWorkspace('tools')}
-                      className="inline-flex items-center gap-1 text-[10px] text-sky-400 hover:text-sky-300 cursor-pointer"
+                      onClick={() => openMaterialEditor(activeMaterial.id)}
+                      className="inline-flex items-center gap-1 text-[10px] text-amber-400 hover:text-amber-300 cursor-pointer"
                     >
                       <Wrench className="w-2.5 h-2.5" />
-                      Tool Profiles →
+                      Edit / Add Material →
                     </button>
                   </div>
-                  <select
-                    value={stock.materialId}
-                    onChange={(e) => updateStock({ materialId: e.target.value })}
-                    className="w-full rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
-                  >
-                    {materials.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900 p-1.5">
+                    <MaterialSwatchIcon material={activeMaterial} size={32} />
+                    <div className="flex-1 min-w-0">
+                      <select
+                        value={stock.materialId}
+                        onChange={(e) => updateStock({ materialId: e.target.value })}
+                        className="w-full bg-transparent text-xs font-medium text-zinc-100 focus:outline-none cursor-pointer"
+                      >
+                        {materials.map((m) => (
+                          <option key={m.id} value={m.id} className="bg-zinc-900">
+                            {m.name}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="text-[10px] text-zinc-500 truncate px-0.5">
+                        {COOLANT_LABELS[activeMaterial.coolant]} · Default F
+                        {activeMaterial.defaults.feedRate}
+                      </div>
+                    </div>
+                  </div>
+                  {activeMaterial.notes && (
+                    <p className="text-[10px] text-zinc-500 leading-snug line-clamp-2 px-0.5">
+                      {activeMaterial.notes}
+                    </p>
+                  )}
                 </div>
 
                 {/* Stock sizing mode */}

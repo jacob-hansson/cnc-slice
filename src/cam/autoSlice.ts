@@ -2,6 +2,7 @@ import type {
   CamOperation,
   ExtractedFeature,
   MaterialCutPreset,
+  MaterialDef,
   OperationType,
   StockConfig,
   ToolDef,
@@ -44,14 +45,16 @@ export interface ResolvedPreset {
 }
 
 /**
- * Finds the best matching Material + Tool + Operation preset, or computes safe fallback speeds
- * while flagging `missingMaterialProfile: true` so the slicer displays a Bambu-style warning.
+ * Finds the best matching Material + Tool + Operation preset, or uses the Material's
+ * own configured `material.defaults` while flagging `missingMaterialProfile: true`
+ * so the slicer can warn the user and ask whether to use the material defaults.
  */
 export function resolveCutPreset(
   presets: MaterialCutPreset[],
   materialId: string,
   tool: ToolDef,
-  operation: OperationType
+  operation: OperationType,
+  material?: MaterialDef
 ): ResolvedPreset {
   // 1. Exact match (material + tool + operation)
   const exact = presets.find(
@@ -66,7 +69,24 @@ export function resolveCutPreset(
   );
   if (sameMatTool) return { ...sameMatTool, missingMaterialProfile: false };
 
-  // 3. NO profile exists for this Tool + Material -> compute safe conservative fallback and flag warning!
+  // 3. NO tool-specific profile -> use the Material's own general defaults (if provided)!
+  if (material?.defaults) {
+    const md = material.defaults;
+    return {
+      rpm: md.rpm,
+      feedRate: md.feedRate,
+      plungeRate: md.plungeRate,
+      rampAngleDeg: md.rampAngleDeg,
+      stepdown: md.stepdown,
+      stepoverPct: operation === 'facing' ? Math.max(55, md.stepoverPct) : md.stepoverPct,
+      finishingAllowance:
+        operation === 'facing' || operation === 'chamfer' ? 0 : md.finishingAllowance,
+      climbMilling: md.climbMilling,
+      missingMaterialProfile: true,
+    };
+  }
+
+  // 4. Fallback if material object wasn't supplied
   const isAlu = materialId.includes('alu') || materialId.includes('brass');
   const isWood = materialId.includes('ply') || materialId.includes('mdf') || materialId.includes('wood');
   const d = tool.diameter;
@@ -121,6 +141,7 @@ export function buildAutoSliceOperations(params: {
   stock: StockConfig;
   tools: ToolDef[];
   presets: MaterialCutPreset[];
+  material?: MaterialDef;
   primaryToolId: string;
   detailToolId: string | null;
   chamferToolId: string | null;
@@ -130,6 +151,7 @@ export function buildAutoSliceOperations(params: {
     stock,
     tools,
     presets,
+    material,
     primaryToolId,
     detailToolId,
     chamferToolId,
@@ -152,7 +174,7 @@ export function buildAutoSliceOperations(params: {
     featureIds: string[],
     extra?: Partial<CamOperation>
   ): CamOperation => {
-    const recipe = resolveCutPreset(presets, stock.materialId, tool, type);
+    const recipe = resolveCutPreset(presets, stock.materialId, tool, type, material);
     return {
       id: `op-${seq++}-${Date.now()}`,
       name,

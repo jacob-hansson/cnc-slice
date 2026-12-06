@@ -11,8 +11,9 @@ import {
   Wand2,
   Wrench,
 } from 'lucide-react';
-import { useCncStore } from '../store/useCncStore';
+import { approvalKey, useCncStore } from '../store/useCncStore';
 import { getToolMaterialStatus } from '../cam/autoSlice';
+import { MaterialSwatchIcon } from './MaterialSwatchIcon';
 import type { CamOperation, OperationType } from '../types/cam';
 
 function formatTime(sec: number): string {
@@ -37,6 +38,7 @@ export function SidebarRight() {
   const tools = useCncStore((s) => s.tools);
   const materials = useCncStore((s) => s.materials);
   const presets = useCncStore((s) => s.presets);
+  const approvedDefaults = useCncStore((s) => s.approvedDefaults);
   const stockMaterialId = useCncStore((s) => s.stock.materialId);
   const features = useCncStore((s) => s.features);
   const operations = useCncStore((s) => s.operations);
@@ -58,12 +60,16 @@ export function SidebarRight() {
   const setSelectedOpId = useCncStore((s) => s.setSelectedOpId);
   const setShowGcodeModal = useCncStore((s) => s.setShowGcodeModal);
   const openToolMaterialConfig = useCncStore((s) => s.openToolMaterialConfig);
+  const setMissingProfilePrompt = useCncStore((s) => s.setMissingProfilePrompt);
+  const approveMaterialDefaultsForTools = useCncStore(
+    (s) => s.approveMaterialDefaultsForTools
+  );
 
   const activeMat =
     materials.find((m) => m.id === stockMaterialId) ?? materials[0];
 
-  // Find every selected tool (in Auto-Slice selectors or active Operations) missing a profile for activeMat!
-  const missingProfileToolIds = Array.from(
+  // Tools missing a custom profile AND not yet approved by the user to use Material Defaults
+  const unconfirmedMissingToolIds = Array.from(
     new Set(
       [
         primaryToolId,
@@ -73,18 +79,45 @@ export function SidebarRight() {
       ]
         .filter((id): id is string => Boolean(id))
         .filter(
-          (id) => !getToolMaterialStatus(presets, id, stockMaterialId).hasMaterialProfile
+          (id) =>
+            !getToolMaterialStatus(presets, id, stockMaterialId).hasMaterialProfile &&
+            !approvedDefaults[approvalKey(id, stockMaterialId)]
         )
     )
   );
 
   const toolLabelWithStatus = (t: (typeof tools)[number]) => {
     const ok = getToolMaterialStatus(presets, t.id, stockMaterialId).hasMaterialProfile;
-    return `${ok ? '✓' : '⚠'} Ø${t.diameter} ${t.name}`;
+    const approved = Boolean(approvedDefaults[approvalKey(t.id, stockMaterialId)]);
+    const icon = ok ? '✓' : approved ? '◆' : '⚠';
+    return `${icon} Ø${t.diameter} ${t.name}`;
   };
 
   const handleDownloadGcode = () => {
     if (!sliceResult) return;
+    // Ask before exporting if any enabled op tool is still unconfirmed on Material Defaults
+    const unconfirmedOpTools = Array.from(
+      new Set(
+        operations
+          .filter((o) => o.enabled)
+          .map((o) => o.toolId)
+          .filter(
+            (tid) =>
+              !getToolMaterialStatus(presets, tid, stockMaterialId).hasMaterialProfile &&
+              !approvedDefaults[approvalKey(tid, stockMaterialId)]
+          )
+      )
+    );
+    if (unconfirmedOpTools.length > 0) {
+      setMissingProfilePrompt({
+        reason: 'export',
+        materialId: stockMaterialId,
+        missingToolIds: unconfirmedOpTools,
+        triggerExportAfter: true,
+      });
+      return;
+    }
+
     const baseName = (part?.name ?? 'cnc_slice')
       .replace(/\.[^.]+$/, '')
       .replace(/[^a-zA-Z0-9_-]+/g, '_');
@@ -101,12 +134,14 @@ export function SidebarRight() {
     <aside className="w-[340px] shrink-0 border-l border-zinc-800/90 bg-zinc-950 flex flex-col h-full">
       {/* Bambu-Style Auto-Slice Header Card */}
       <div className="p-3.5 border-b border-zinc-800/90 bg-zinc-900/40 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-            Auto-Slice ·{' '}
-            <span className="text-sky-300 normal-case">{activeMat.name}</span>
-          </span>
-          <span className="text-[10px] font-mono text-zinc-500">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <MaterialSwatchIcon material={activeMat} size={24} />
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 truncate">
+              Slice · <span className="text-sky-300 normal-case">{activeMat.name}</span>
+            </span>
+          </div>
+          <span className="text-[10px] font-mono text-zinc-500 shrink-0">
             {features.length} features
           </span>
         </div>
@@ -168,13 +203,26 @@ export function SidebarRight() {
         </div>
 
         {/* Bambu-style Missing Tool × Material Profile Warning Banner! */}
-        {missingProfileToolIds.length > 0 && (
+        {unconfirmedMissingToolIds.length > 0 && (
           <div className="rounded-lg border border-amber-500/50 bg-amber-950/40 p-2.5 text-[11px] text-amber-200 space-y-1.5">
-            <div className="flex items-center gap-1.5 font-semibold text-amber-300">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              Missing {activeMat.name} Profile!
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5 font-semibold text-amber-300">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                Missing {activeMat.name} Profile!
+              </div>
+              <button
+                onClick={() =>
+                  approveMaterialDefaultsForTools(
+                    unconfirmedMissingToolIds,
+                    stockMaterialId
+                  )
+                }
+                className="shrink-0 rounded bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-[10px] px-2 py-0.5 cursor-pointer"
+              >
+                Use Defaults
+              </button>
             </div>
-            {missingProfileToolIds.map((tid) => {
+            {unconfirmedMissingToolIds.map((tid) => {
               const t = tools.find((x) => x.id === tid);
               if (!t) return null;
               return (
@@ -185,7 +233,7 @@ export function SidebarRight() {
                   <span className="truncate text-amber-100/90">{t.name}</span>
                   <button
                     onClick={() => openToolMaterialConfig(tid, stockMaterialId)}
-                    className="shrink-0 flex items-center gap-1 rounded bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-[10px] px-2 py-0.5 cursor-pointer"
+                    className="shrink-0 flex items-center gap-1 rounded border border-amber-500/40 bg-zinc-900 hover:bg-zinc-800 text-amber-200 text-[10px] px-2 py-0.5 cursor-pointer"
                   >
                     <Wrench className="w-2.5 h-2.5" />
                     Configure
@@ -197,7 +245,7 @@ export function SidebarRight() {
         )}
 
         <button
-          onClick={runAutoSlice}
+          onClick={() => runAutoSlice(false)}
           className="w-full flex items-center justify-center gap-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold text-xs py-2 px-3 transition-colors cursor-pointer shadow-sm"
         >
           <Wand2 className="w-3.5 h-3.5" />
@@ -240,6 +288,9 @@ export function SidebarRight() {
             const matStatus = tool
               ? getToolMaterialStatus(presets, tool.id, stockMaterialId, op.type)
               : { hasMaterialProfile: false, hasExactOpProfile: false };
+            const isApprovedDefault = Boolean(
+              tool && approvedDefaults[approvalKey(tool.id, stockMaterialId)]
+            );
             const isExpanded = expandedOpId === op.id;
             const isSelected = selectedOpId === op.id;
 
@@ -247,7 +298,7 @@ export function SidebarRight() {
               <div
                 key={op.id}
                 className={`rounded-lg border transition-colors ${
-                  !matStatus.hasMaterialProfile && op.enabled
+                  !matStatus.hasMaterialProfile && !isApprovedDefault && op.enabled
                     ? 'border-amber-500/50 bg-amber-950/15'
                     : isSelected
                     ? 'border-sky-500/60 bg-zinc-900/95'
@@ -299,12 +350,18 @@ export function SidebarRight() {
                       )}
                     </div>
                     {!matStatus.hasMaterialProfile && tool && (
-                      <div className="mt-1 flex items-center gap-1 text-[10px] text-amber-300">
-                        <AlertTriangle className="w-3 h-3 shrink-0" />
-                        <span className="truncate">
-                          No {activeMat.name} profile for this tool
-                        </span>
-                      </div>
+                      isApprovedDefault ? (
+                        <div className="mt-1 text-[10px] text-sky-400/90">
+                          ◆ Using {activeMat.name} general defaults
+                        </div>
+                      ) : (
+                        <div className="mt-1 flex items-center gap-1 text-[10px] text-amber-300">
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                          <span className="truncate">
+                            No {activeMat.name} profile for this tool
+                          </span>
+                        </div>
+                      )
                     )}
                     {tp &&
                       tp.warnings.filter((w) => !w.includes('profile')).length > 0 && (

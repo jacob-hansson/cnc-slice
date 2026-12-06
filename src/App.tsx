@@ -5,6 +5,8 @@ import { Viewport3D } from './components/Viewport3D';
 import { StatusBar } from './components/StatusBar';
 import { GcodeModal } from './components/GcodeModal';
 import { ToolLibraryView } from './components/ToolLibraryView';
+import { MaterialLibraryView } from './components/MaterialLibraryView';
+import { MissingProfileModal } from './components/MissingProfileModal';
 import { useCncStore } from './store/useCncStore';
 
 export default function App() {
@@ -15,6 +17,8 @@ export default function App() {
       <ToolbarTop />
       {activeWorkspace === 'tools' ? (
         <ToolLibraryView />
+      ) : activeWorkspace === 'materials' ? (
+        <MaterialLibraryView />
       ) : (
         <main className="flex flex-1 min-h-0">
           <SidebarLeft />
@@ -24,6 +28,7 @@ export default function App() {
       )}
       <StatusBar />
       <GcodeModal />
+      <MissingProfileModal />
     </div>
   );
 }

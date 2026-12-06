@@ -6,6 +6,7 @@ import {
   Eye,
   Focus,
   Layers,
+  Package,
   Route,
   Wrench,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ export function ToolbarTop() {
   const activeWorkspace = useCncStore((s) => s.activeWorkspace);
   const setActiveWorkspace = useCncStore((s) => s.setActiveWorkspace);
   const toolsCount = useCncStore((s) => s.tools.length);
+  const materialsCount = useCncStore((s) => s.materials.length);
 
   const showBed = useCncStore((s) => s.showBed);
   const showStock = useCncStore((s) => s.showStock);
@@ -51,7 +53,7 @@ export function ToolbarTop() {
                 CNC Slice
               </span>
               <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400">
-                v0.3
+                v0.4
               </span>
             </div>
             <p className="text-[10px] text-zinc-500 truncate max-w-[200px]">
@@ -82,7 +84,7 @@ export function ToolbarTop() {
             }`}
           >
             <Wrench className="w-3.5 h-3.5" />
-            Tool Library
+            Tools
             <span
               className={`rounded-full px-1.5 py-0.2 text-[10px] font-mono ${
                 activeWorkspace === 'tools'
@@ -91,6 +93,26 @@ export function ToolbarTop() {
               }`}
             >
               {toolsCount}
+            </span>
+          </button>
+          <button
+            onClick={() => setActiveWorkspace('materials')}
+            className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+              activeWorkspace === 'materials'
+                ? 'bg-amber-500 text-zinc-950 shadow-xs'
+                : 'text-zinc-400 hover:text-zinc-100'
+            }`}
+          >
+            <Package className="w-3.5 h-3.5" />
+            Materials
+            <span
+              className={`rounded-full px-1.5 py-0.2 text-[10px] font-mono ${
+                activeWorkspace === 'materials'
+                  ? 'bg-zinc-950/20 text-zinc-950'
+                  : 'bg-zinc-800 text-zinc-400'
+              }`}
+            >
+              {materialsCount}
             </span>
           </button>
         </nav>
@@ -154,7 +176,9 @@ export function ToolbarTop() {
         </div>
       ) : (
         <div className="text-xs text-zinc-400">
-          Configure cutter geometries & per-material feeds/speeds · Saved locally automatically
+          {activeWorkspace === 'materials'
+            ? 'Define custom workshop materials, notes & general default cutting speeds'
+            : 'Configure cutter geometries & per-material feeds/speeds · Saved locally automatically'}
         </div>
       )}
     </header>

@@ -124,13 +124,40 @@ export interface MaterialCutPreset {
   climbMilling: boolean;
 }
 
+export type MaterialTexture =
+  | 'brushed-metal'
+  | 'wood-grain'
+  | 'plywood'
+  | 'mdf'
+  | 'plastic-satin'
+  | 'carbon-weave';
+
+export type CoolantMode = 'dry-dust-shoe' | 'air-blast' | 'mist-coolant' | 'wd40-alcohol';
+
+export interface MaterialDefaults {
+  rpm: number;
+  feedRate: number;
+  plungeRate: number;
+  rampAngleDeg: number;
+  stepdown: number;
+  stepoverPct: number;
+  finishingAllowance: number;
+  climbMilling: boolean;
+}
+
 export interface MaterialDef {
   id: string;
   name: string;
   category: 'metal' | 'plastic' | 'wood' | 'composite';
+  texture: MaterialTexture;
   color: string;
+  secondaryColor?: string;
   roughness: number;
   metalness: number;
+  coolant: CoolantMode;
+  defaultThickness?: number;
+  notes?: string;
+  defaults: MaterialDefaults;
 }
 
 export interface ExtractedFeature {

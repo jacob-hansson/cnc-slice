@@ -1,16 +1,19 @@
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import {
+  approvalKey,
   getEffectiveStockDims,
   getOrientedPartSize,
   useCncStore,
 } from '../store/useCncStore';
 import { getToolMaterialStatus } from '../cam/autoSlice';
+import { MaterialSwatchIcon } from './MaterialSwatchIcon';
 
 export function StatusBar() {
   const machines = useCncStore((s) => s.machines);
   const activeMachineId = useCncStore((s) => s.activeMachineId);
   const materials = useCncStore((s) => s.materials);
   const presets = useCncStore((s) => s.presets);
+  const approvedDefaults = useCncStore((s) => s.approvedDefaults);
   const operations = useCncStore((s) => s.operations);
   const stock = useCncStore((s) => s.stock);
   const part = useCncStore((s) => s.part);
@@ -40,10 +43,18 @@ export function StatusBar() {
     errors.push('Stock exceeds WorkBee usable travel');
   }
 
-  const missingProfileOps = operations.filter(
+  const unconfirmedMissingOps = operations.filter(
     (op) =>
       op.enabled &&
-      !getToolMaterialStatus(presets, op.toolId, stock.materialId).hasMaterialProfile
+      !getToolMaterialStatus(presets, op.toolId, stock.materialId).hasMaterialProfile &&
+      !approvedDefaults[approvalKey(op.toolId, stock.materialId)]
+  );
+
+  const approvedDefaultOps = operations.filter(
+    (op) =>
+      op.enabled &&
+      !getToolMaterialStatus(presets, op.toolId, stock.materialId).hasMaterialProfile &&
+      Boolean(approvedDefaults[approvalKey(op.toolId, stock.materialId)])
   );
 
   return (
@@ -54,10 +65,17 @@ export function StatusBar() {
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
             {errors.join(' · ')}
           </span>
-        ) : missingProfileOps.length > 0 ? (
+        ) : unconfirmedMissingOps.length > 0 ? (
           <span className="flex items-center gap-1.5 text-amber-300 font-medium truncate">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-            {missingProfileOps.length} op{missingProfileOps.length === 1 ? '' : 's'} using tool with no {material.name} profile (fallback speeds)
+            {unconfirmedMissingOps.length} op
+            {unconfirmedMissingOps.length === 1 ? '' : 's'} missing {material.name} tool profile
+          </span>
+        ) : approvedDefaultOps.length > 0 ? (
+          <span className="flex items-center gap-1.5 text-sky-300 font-medium truncate">
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            Ready — Using {material.name} general defaults on {approvedDefaultOps.length} op
+            {approvedDefaultOps.length === 1 ? '' : 's'}
           </span>
         ) : (
           <span className="flex items-center gap-1.5 text-emerald-400 font-medium truncate">
@@ -67,8 +85,11 @@ export function StatusBar() {
         )}
       </div>
 
-      <div className="flex items-center gap-4 font-mono shrink-0">
-        <span>{material.name}</span>
+      <div className="flex items-center gap-3 font-mono shrink-0">
+        <span className="inline-flex items-center gap-1.5">
+          <MaterialSwatchIcon material={material} size={18} />
+          <span>{material.name}</span>
+        </span>
         <span>
           Stock: {dims.width} × {dims.depth} × {dims.thickness} mm
         </span>
