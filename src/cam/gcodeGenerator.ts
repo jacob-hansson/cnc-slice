@@ -55,7 +55,10 @@ export function generateWorkBeeGcode(params: {
   lines.push(
     `(WCS Origin: XY=${stock.xyOrigin}, Z0=${
       stock.zOrigin === 'stock-top' ? 'Stock Top' : 'Spoilboard'
-    })`
+    } - LOCAL TO STOCK)`
+  );
+  lines.push(
+    `(WORK ZERO NOTE: All coordinates are relative to Work 0 set on machine; manual probe/zero always overrides virtual bed placement)`
   );
   lines.push(`G21`);
   lines.push(`G90`);

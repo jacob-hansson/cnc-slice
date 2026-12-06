@@ -43,6 +43,7 @@ import type {
 export type CameraPreset = 'iso' | 'top' | 'front' | 'right' | 'stock';
 export type WorkspaceTab =
   | 'import'
+  | 'stock'
   | 'slicer'
   | 'control'
   | 'tools'
@@ -177,23 +178,103 @@ export function getOrientedPartSize(
   ];
 }
 
+export interface EffectiveStockDims {
+  width: number;
+  depth: number;
+  thickness: number;
+  /** Actual facing material above part top (mm) */
+  topOffsetZ: number;
+  /** Actual leftover stock below part bottom (mm) */
+  bottomOffsetZ: number;
+  /** Part XY center offset inside the stock box (mm) */
+  partOffsetX: number;
+  partOffsetY: number;
+}
+
 export function getEffectiveStockDims(
   stock: StockConfig,
   part: LoadedPart | null,
   placement: PartPlacement
-): { width: number; depth: number; thickness: number } {
-  if (stock.mode === 'fit-part' && part) {
-    const [px, py, pz] = getOrientedPartSize(part, placement);
+): EffectiveStockDims {
+  if (!part) {
     return {
-      width: Math.round((px + stock.marginXY * 2) * 10) / 10,
-      depth: Math.round((py + stock.marginXY * 2) * 10) / 10,
-      thickness: Math.max(stock.thickness, Math.round((pz + stock.topOffsetZ) * 10) / 10),
+      width: stock.width,
+      depth: stock.depth,
+      thickness: stock.thickness,
+      topOffsetZ: stock.topOffsetZ,
+      bottomOffsetZ: stock.bottomOffsetZ,
+      partOffsetX: placement.offsetX,
+      partOffsetY: placement.offsetY,
     };
   }
+
+  const [px, py, pz] = getOrientedPartSize(part, placement);
+
+  if (stock.mode === 'snug') {
+    return {
+      width: Math.round(px * 100) / 100,
+      depth: Math.round(py * 100) / 100,
+      thickness: Math.round(pz * 100) / 100,
+      topOffsetZ: 0,
+      bottomOffsetZ: 0,
+      partOffsetX: 0,
+      partOffsetY: 0,
+    };
+  }
+
+  if (stock.mode === 'relative') {
+    const mx = Math.max(0, stock.marginX);
+    const my = Math.max(0, stock.marginY);
+    const top = Math.max(0, stock.topOffsetZ);
+    const bot = Math.max(0, stock.bottomOffsetZ);
+    return {
+      width: Math.round((px + mx * 2) * 100) / 100,
+      depth: Math.round((py + my * 2) * 100) / 100,
+      thickness: Math.round((pz + top + bot) * 100) / 100,
+      topOffsetZ: top,
+      bottomOffsetZ: bot,
+      partOffsetX: placement.offsetX,
+      partOffsetY: placement.offsetY,
+    };
+  }
+
+  // Fixed Size Box mode
+  const width = Math.max(1, stock.width);
+  const depth = Math.max(1, stock.depth);
+  const thickness = Math.max(0.5, stock.thickness);
+
+  let topOffsetZ = stock.topOffsetZ;
+  let bottomOffsetZ = thickness - topOffsetZ - pz;
+  if (stock.modelPosZ === 'from-bottom') {
+    bottomOffsetZ = stock.bottomOffsetZ;
+    topOffsetZ = thickness - bottomOffsetZ - pz;
+  } else if (stock.modelPosZ === 'center') {
+    topOffsetZ = (thickness - pz) / 2;
+    bottomOffsetZ = (thickness - pz) / 2;
+  }
+
+  let partOffsetX = placement.offsetX;
+  if (stock.modelPosX === 'from-min') {
+    partOffsetX = -width / 2 + stock.marginX + px / 2;
+  } else if (stock.modelPosX === 'from-max') {
+    partOffsetX = width / 2 - stock.marginX - px / 2;
+  }
+
+  let partOffsetY = placement.offsetY;
+  if (stock.modelPosY === 'from-min') {
+    partOffsetY = -depth / 2 + stock.marginY + py / 2;
+  } else if (stock.modelPosY === 'from-max') {
+    partOffsetY = depth / 2 - stock.marginY - py / 2;
+  }
+
   return {
-    width: stock.width,
-    depth: stock.depth,
-    thickness: stock.thickness,
+    width: Math.round(width * 100) / 100,
+    depth: Math.round(depth * 100) / 100,
+    thickness: Math.round(thickness * 100) / 100,
+    topOffsetZ: Math.round(topOffsetZ * 100) / 100,
+    bottomOffsetZ: Math.round(bottomOffsetZ * 100) / 100,
+    partOffsetX: Math.round(partOffsetX * 100) / 100,
+    partOffsetY: Math.round(partOffsetY * 100) / 100,
   };
 }
 

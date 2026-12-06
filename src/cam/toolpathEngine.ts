@@ -51,7 +51,14 @@ export interface WcsTransform {
 export function computeWcsTransform(
   machine: MachineProfile,
   stock: StockConfig,
-  stockDims: { width: number; depth: number; thickness: number },
+  stockDims: {
+    width: number;
+    depth: number;
+    thickness: number;
+    topOffsetZ?: number;
+    partOffsetX?: number;
+    partOffsetY?: number;
+  },
   partHeight: number,
   placement: PartPlacement
 ): WcsTransform {
@@ -60,6 +67,9 @@ export function computeWcsTransform(
   const w = stockDims.width;
   const d = stockDims.depth;
   const t = stockDims.thickness;
+  const effTopOffsetZ = stockDims.topOffsetZ ?? stock.topOffsetZ;
+  const effPartOffX = stockDims.partOffsetX ?? placement.offsetX;
+  const effPartOffY = stockDims.partOffsetY ?? placement.offsetY;
 
   let wcsOriginBedX = x0;
   let wcsOriginBedY = y0;
@@ -78,9 +88,9 @@ export function computeWcsTransform(
   }
   const wcsOriginBedZ = stock.zOrigin === 'stock-top' ? t : 0;
 
-  const partBedX = x0 + w / 2 + placement.offsetX;
-  const partBedY = y0 + d / 2 + placement.offsetY;
-  const partBedZ = t - stock.topOffsetZ - partHeight;
+  const partBedX = x0 + w / 2 + effPartOffX;
+  const partBedY = y0 + d / 2 + effPartOffY;
+  const partBedZ = t - effTopOffsetZ - partHeight;
 
   const stockTopZ = t - wcsOriginBedZ;
   const stockBottomZ = 0 - wcsOriginBedZ;

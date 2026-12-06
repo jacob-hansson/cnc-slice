@@ -5,6 +5,7 @@ import { Viewport3D } from './components/Viewport3D';
 import { StatusBar } from './components/StatusBar';
 import { GcodeModal } from './components/GcodeModal';
 import { ImportOrientView } from './components/ImportOrientView';
+import { StockSetupView } from './components/StockSetupView';
 import { ToolLibraryView } from './components/ToolLibraryView';
 import { MaterialLibraryView } from './components/MaterialLibraryView';
 import { MachineProfileView } from './components/MachineProfileView';
@@ -20,6 +21,8 @@ export default function App() {
       <ToolbarTop />
       {activeWorkspace === 'import' ? (
         <ImportOrientView />
+      ) : activeWorkspace === 'stock' ? (
+        <StockSetupView />
       ) : activeWorkspace === 'tools' ? (
         <ToolLibraryView />
       ) : activeWorkspace === 'materials' ? (

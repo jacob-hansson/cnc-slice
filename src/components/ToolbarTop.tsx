@@ -96,7 +96,7 @@ export function ToolbarTop() {
                 CNC Slice
               </span>
               <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400">
-                v0.6
+                v0.7
               </span>
             </div>
             <p className="text-[10px] text-zinc-500 truncate max-w-[170px]">
@@ -105,7 +105,7 @@ export function ToolbarTop() {
           </div>
         </button>
 
-        {/* Menu 1: Environments (Import | Slice | Control) */}
+        {/* Menu 1: Environments (1. Import -> 2. Stock -> 3. Slice -> 4. Control) */}
         <nav
           aria-label="Environments"
           className="flex items-center gap-1 rounded-lg bg-zinc-900 border border-zinc-800 p-1"
@@ -120,6 +120,17 @@ export function ToolbarTop() {
           >
             <Upload className="w-3.5 h-3.5" />
             Import
+          </button>
+          <button
+            onClick={() => setActiveWorkspace('stock')}
+            className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+              activeWorkspace === 'stock'
+                ? 'bg-amber-500 text-zinc-950 shadow-xs'
+                : 'text-zinc-400 hover:text-zinc-100'
+            }`}
+          >
+            <Box className="w-3.5 h-3.5" />
+            Stock
           </button>
           <button
             onClick={() => setActiveWorkspace('slicer')}

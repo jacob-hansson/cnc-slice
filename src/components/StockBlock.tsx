@@ -21,11 +21,14 @@ export function StockBlock() {
   const isOutOfStock = useMemo(() => {
     if (!part) return false;
     const [px, py, pz] = getOrientedPartSize(part, placement);
-    const fitsX = Math.abs(placement.offsetX) + px / 2 <= dims.width / 2 + 0.01;
-    const fitsY = Math.abs(placement.offsetY) + py / 2 <= dims.depth / 2 + 0.01;
-    const fitsZ = pz + stock.topOffsetZ <= dims.thickness + 0.01;
+    const fitsX = Math.abs(dims.partOffsetX) + px / 2 <= dims.width / 2 + 0.05;
+    const fitsY = Math.abs(dims.partOffsetY) + py / 2 <= dims.depth / 2 + 0.05;
+    const fitsZ =
+      dims.topOffsetZ >= -0.05 &&
+      dims.bottomOffsetZ >= -0.05 &&
+      pz <= dims.thickness + 0.05;
     return !(fitsX && fitsY && fitsZ);
-  }, [part, placement, dims, stock.topOffsetZ]);
+  }, [part, placement, dims]);
 
   const isOutOfBed = useMemo(() => {
     const cx = stock.bedPositionX + dims.width / 2;

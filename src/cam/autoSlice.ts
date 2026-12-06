@@ -204,8 +204,9 @@ export function buildAutoSliceOperations(params: {
     };
   };
 
-  // 1. Facing (if stock has top allowance above part)
-  if (stock.topOffsetZ > 0.02) {
+  // 1. Facing (if stock has top allowance above part and isn't snug-fit)
+  const hasTopFacing = stock.mode !== 'snug' && stock.topOffsetZ > 0.02;
+  if (hasTopFacing) {
     ops.push(
       makeOp(`Face Top (${stock.topOffsetZ}mm)`, 'facing', primaryTool, [], {
         finishingAllowance: 0,

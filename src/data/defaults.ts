@@ -590,12 +590,18 @@ export const DEFAULT_PRESETS: MaterialCutPreset[] = [
 ];
 
 export const DEFAULT_STOCK: StockConfig = {
-  mode: 'fit-part',
+  mode: 'relative',
   width: 240,
   depth: 160,
   thickness: 12,
+  marginX: 15,
+  marginY: 15,
   marginXY: 15,
   topOffsetZ: 0.5,
+  bottomOffsetZ: 0,
+  modelPosX: 'center',
+  modelPosY: 'center',
+  modelPosZ: 'from-top',
   bedPositionX: 80,
   bedPositionY: 80,
   rotationZ: 0,

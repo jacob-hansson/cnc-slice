@@ -26,14 +26,14 @@ export function StatusBar() {
 
   const errors: string[] = [];
   if (partSize) {
-    if (Math.abs(placement.offsetX) + partSize[0] / 2 > dims.width / 2 + 0.01) {
+    if (Math.abs(dims.partOffsetX) + partSize[0] / 2 > dims.width / 2 + 0.05) {
       errors.push('Part exceeds Stock X');
     }
-    if (Math.abs(placement.offsetY) + partSize[1] / 2 > dims.depth / 2 + 0.01) {
+    if (Math.abs(dims.partOffsetY) + partSize[1] / 2 > dims.depth / 2 + 0.05) {
       errors.push('Part exceeds Stock Y');
     }
-    if (partSize[2] + stock.topOffsetZ > dims.thickness + 0.01) {
-      errors.push('Part taller than Stock Z');
+    if (dims.topOffsetZ < -0.05 || dims.bottomOffsetZ < -0.05) {
+      errors.push('Part exceeds Stock Z');
     }
   }
   const stockCx = stock.bedPositionX + dims.width / 2;

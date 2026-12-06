@@ -117,9 +117,9 @@ export function EdgePickerOverlay() {
   const dims = getEffectiveStockDims(stock, part, placement);
   const [, , pz] = getOrientedPartSize(part, placement);
 
-  const partX = stock.bedPositionX + dims.width / 2 + placement.offsetX;
-  const partY = stock.bedPositionY + dims.depth / 2 + placement.offsetY;
-  const partBottomZ = dims.thickness - stock.topOffsetZ - pz;
+  const partX = stock.bedPositionX + dims.width / 2 + dims.partOffsetX;
+  const partY = stock.bedPositionY + dims.depth / 2 + dims.partOffsetY;
+  const partBottomZ = dims.thickness - dims.topOffsetZ - pz;
 
   const selectedSet = new Set(op.selectedEdgeIds);
   const hoveredEdge = selectableEdges.find((e) => e.id === hoveredEdgeId) ?? null;

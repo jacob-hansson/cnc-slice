@@ -67,11 +67,10 @@ export function PartMesh() {
   const dims = getEffectiveStockDims(stock, part, placement);
   const [px, py, pz] = getOrientedPartSize(part, placement);
 
-  // Position part in machine bed space:
-  // Part top sits at (stockThickness - topOffsetZ)
-  const partX = stock.bedPositionX + dims.width / 2 + placement.offsetX;
-  const partY = stock.bedPositionY + dims.depth / 2 + placement.offsetY;
-  const partBottomZ = dims.thickness - stock.topOffsetZ - pz;
+  // Position part in machine bed space using effective stock offsets (Snug / Relative / Fixed!)
+  const partX = stock.bedPositionX + dims.width / 2 + dims.partOffsetX;
+  const partY = stock.bedPositionY + dims.depth / 2 + dims.partOffsetY;
+  const partBottomZ = dims.thickness - dims.topOffsetZ - pz;
 
   const pocketLevels = part.detectedLevels.filter((l) => l.kind === 'pocket-floor');
 

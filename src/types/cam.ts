@@ -2,7 +2,9 @@ export type SpindleMode = 'manual-router' | 'vfd-pwm';
 export type ControllerDialect = 'workbee-rrf' | 'grbl';
 export type XYOriginMode = 'front-left' | 'center' | 'front-right' | 'back-left' | 'back-right';
 export type ZOriginMode = 'stock-top' | 'spoilboard';
-export type StockMode = 'fit-part' | 'fixed';
+export type StockMode = 'snug' | 'relative' | 'fixed';
+export type ModelZPositionMode = 'from-top' | 'center' | 'from-bottom';
+export type ModelXYPositionMode = 'center' | 'from-min' | 'from-max';
 
 export interface Point2D {
   x: number;
@@ -30,11 +32,23 @@ export interface MachineProfile {
 
 export interface StockConfig {
   mode: StockMode;
+  /** Fixed mode dimensions (mm) */
   width: number;
   depth: number;
   thickness: number;
+  /** Relative mode side offsets (or edge offset in Fixed from-min/from-max mode) */
+  marginX: number;
+  marginY: number;
   marginXY: number;
+  /** Top facing allowance (mm) */
   topOffsetZ: number;
+  /** Bottom stock margin below part (mm) */
+  bottomOffsetZ: number;
+  /** Fixed mode part-in-stock alignment */
+  modelPosX: ModelXYPositionMode;
+  modelPosY: ModelXYPositionMode;
+  modelPosZ: ModelZPositionMode;
+  /** Visual placement on the WorkBee bed (manual Work 0 on CNC always overrides) */
   bedPositionX: number;
   bedPositionY: number;
   /** Stock rotation around Z axis on the CNC bed (degrees) */

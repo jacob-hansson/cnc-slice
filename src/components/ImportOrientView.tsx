@@ -358,7 +358,7 @@ export function ImportOrientView() {
       <aside className="w-[375px] shrink-0 border-r border-zinc-800/90 bg-zinc-950 flex flex-col">
         <div className="p-5 border-b border-zinc-800/90 space-y-1">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/15 border border-sky-500/30 px-2.5 py-0.5 text-[10px] font-semibold text-sky-400">
-            Step 1 of 2 · Import & Orient
+            Step 1 of 3 · Import & Orient
           </span>
           <h1 className="text-lg font-bold tracking-tight text-zinc-100 pt-1">
             Welcome to CNC Slice
@@ -534,14 +534,14 @@ export function ImportOrientView() {
           )}
         </div>
 
-        {/* Confirm & Open Slicer Footer CTA */}
+        {/* Confirm & Open Stock Setup Footer CTA */}
         <div className="p-4 border-t border-zinc-800/90 bg-zinc-900/50">
           <button
             disabled={!part}
-            onClick={() => setActiveWorkspace('slicer')}
+            onClick={() => setActiveWorkspace('stock')}
             className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-zinc-950 font-bold text-sm py-2.5 px-4 shadow-md transition-colors cursor-pointer"
           >
-            Confirm Orientation & Open Slicer
+            Confirm Orientation & Setup Stock
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
