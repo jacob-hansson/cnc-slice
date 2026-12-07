@@ -82,3 +82,55 @@ html[data-theme="light"] {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--color-zinc-700);
 }
+
+/* Subtle organic flowing blurred graphics for Welcome / Home & Watch Machine screens */
+@keyframes cnc-orb-drift-a {
+  0%, 100% {
+    transform: translate3d(0%, 0%, 0) scale(1);
+  }
+  33% {
+    transform: translate3d(8%, -6%, 0) scale(1.08);
+  }
+  66% {
+    transform: translate3d(-6%, 7%, 0) scale(0.95);
+  }
+}
+
+@keyframes cnc-orb-drift-b {
+  0%, 100% {
+    transform: translate3d(0%, 0%, 0) scale(1);
+  }
+  35% {
+    transform: translate3d(-9%, 8%, 0) scale(1.1);
+  }
+  70% {
+    transform: translate3d(7%, -5%, 0) scale(0.94);
+  }
+}
+
+@keyframes cnc-orb-drift-c {
+  0%, 100% {
+    transform: translate3d(0%, 0%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(6%, 9%, 0) scale(1.07);
+  }
+}
+
+.cnc-orb-a {
+  animation: cnc-orb-drift-a 22s ease-in-out infinite;
+}
+.cnc-orb-b {
+  animation: cnc-orb-drift-b 26s ease-in-out infinite;
+}
+.cnc-orb-c {
+  animation: cnc-orb-drift-c 19s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cnc-orb-a,
+  .cnc-orb-b,
+  .cnc-orb-c {
+    animation: none;
+  }
+}

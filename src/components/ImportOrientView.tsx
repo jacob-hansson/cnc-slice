@@ -273,6 +273,7 @@ export function ImportOrientView() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const part = useCncStore((s) => s.part);
+  const appExperience = useCncStore((s) => s.appExperience);
   const loadingMessage = useCncStore((s) => s.loadingMessage);
   const errorMessage = useCncStore((s) => s.errorMessage);
   const setPart = useCncStore((s) => s.setPart);
@@ -538,10 +539,14 @@ export function ImportOrientView() {
         <div className="p-4 border-t border-zinc-800/90 bg-zinc-900/50">
           <button
             disabled={!part}
-            onClick={() => setActiveWorkspace('stock')}
+            onClick={() =>
+              setActiveWorkspace(appExperience === 'easy' ? 'easy' : 'stock')
+            }
             className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-zinc-950 font-bold text-sm py-2.5 px-4 shadow-md transition-colors cursor-pointer"
           >
-            Confirm Orientation & Setup Stock
+            {appExperience === 'easy'
+              ? 'Done — Back to Easy Mode'
+              : 'Confirm Orientation & Setup Stock'}
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>

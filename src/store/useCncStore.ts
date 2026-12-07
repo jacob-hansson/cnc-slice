@@ -52,6 +52,9 @@ import type {
 
 export type CameraPreset = 'iso' | 'top' | 'front' | 'right' | 'stock';
 export type WorkspaceTab =
+  | 'home'
+  | 'easy'
+  | 'viewer'
   | 'import'
   | 'stock'
   | 'slicer'
@@ -59,6 +62,7 @@ export type WorkspaceTab =
   | 'tools'
   | 'materials'
   | 'machine';
+export type AppExperience = 'easy' | 'full';
 export type ToolEditorSubTab = 'geometry' | 'materials';
 export type CamPanelMode = 'auto' | 'manual';
 export type ThemeMode = 'dark' | 'light';
@@ -429,6 +433,7 @@ function computeSlice(state: {
 export interface CncState {
   theme: ThemeMode;
   activeWorkspace: WorkspaceTab;
+  appExperience: AppExperience;
   camMode: CamPanelMode;
   toolEditorToolId: string;
   toolEditorSubTab: ToolEditorSubTab;
@@ -494,6 +499,10 @@ export interface CncState {
   // Actions — Navigation & Theme
   toggleTheme: () => void;
   setActiveWorkspace: (tab: WorkspaceTab) => void;
+  enterEasyMode: () => void;
+  enterFullMode: (target?: WorkspaceTab) => void;
+  openWatchMachine: () => void;
+  goHome: () => void;
   setCamMode: (mode: CamPanelMode) => void;
   setToolEditorState: (patch: {
     toolId?: string;
@@ -655,7 +664,8 @@ if (typeof document !== 'undefined') {
 
 export const useCncStore = create<CncState>((set, get) => ({
   theme: initialTheme,
-  activeWorkspace: 'import',
+  activeWorkspace: 'home',
+  appExperience: 'full',
   camMode: 'auto',
   toolEditorToolId: initialPrimaryTool,
   toolEditorSubTab: 'geometry',
@@ -735,6 +745,38 @@ export const useCncStore = create<CncState>((set, get) => ({
       activeWorkspace: tab,
       pickingOpId: null,
       stockFreeMoveMode: tab === 'slicer' ? get().stockFreeMoveMode : false,
+    }),
+
+  enterEasyMode: () =>
+    set({
+      appExperience: 'easy',
+      activeWorkspace: 'easy',
+      camMode: 'auto',
+      pickingOpId: null,
+      stockFreeMoveMode: false,
+    }),
+
+  enterFullMode: (target = 'import') =>
+    set({
+      appExperience: 'full',
+      activeWorkspace: target,
+      pickingOpId: null,
+      stockFreeMoveMode: false,
+    }),
+
+  openWatchMachine: () =>
+    set({
+      activeWorkspace: 'viewer',
+      pickingOpId: null,
+      stockFreeMoveMode: false,
+    }),
+
+  goHome: () =>
+    set({
+      activeWorkspace: 'home',
+      pickingOpId: null,
+      stockFreeMoveMode: false,
+      simPlaying: false,
     }),
 
   setStockFreeMoveMode: (active) =>

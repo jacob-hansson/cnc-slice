@@ -18,15 +18,21 @@ Open the local URL printed by Vite (usually **`http://localhost:5173`**) in Chro
 
 ---
 
-## 2. The 4-Stage Workflow
+## 2. Start Screen & Modes (Click the Top-Left `CNC Slice` Logo Anytime!)
 
-CNC Slice is organized left-to-right across the top navigation bar:
+CNC Slice opens on the **Start Screen** — and clicking the **`CNC Slice`** logo in the top-left corner returns here anytime to switch modes:
 
-```
-[1. Import]  →  [2. Stock]  →  [3. Slice]  →  [4. Control]
-```
+- **Easy Mode *(Beginner · Auto-Slice Only)*:** Simplified PrusaSlicer / Bambu Studio–style 3-step guided slicer (`1. Your 3D Model` → `2. Pick Material` → `3. Choose Endmill & Auto-Slice`) with 1-click 3D Cut Simulation, Export, and Send to Machine — zero overwhelming CAM menus.
+- **Full Control Mode *(Pro · Full Studio)*:** Complete 4-stage CAM & Machine Control studio:
+  ```
+  [1. Import]  →  [2. Stock]  →  [3. Slice]  →  [4. Control]
+  ```
+  Plus **`Setup & Library ▾`** (containing **Tools**, **Materials**, and **Machine Profile**) and a **Light / Dark** theme toggle on the far right. *(In `Control`, `Setup & Library` automatically hides to keep the live machine screen clean.)*
+- **Watch Machine *(View-Only Showcase)*:** Clean, pretty dual-camera gallery screen with job progress and live XYZ readout for anyone to watch the CNC cut safely — **zero jog, probe, or spindle buttons**.
 
-Next to the environments is **`Setup & Library ▾`** (containing **Tools**, **Materials**, and **Machine Profile**), plus a **Light / Dark** theme toggle on the far right. *(In `Control`, `Setup & Library` automatically hides to keep the live machine screen clean.)*
+---
+
+## 3. Full Control Mode — The 4-Stage Workflow
 
 ---
 

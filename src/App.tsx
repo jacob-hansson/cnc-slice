@@ -5,6 +5,9 @@ import { SidebarRight } from './components/SidebarRight';
 import { Viewport3D } from './components/Viewport3D';
 import { StatusBar } from './components/StatusBar';
 import { ExportModal } from './components/ExportModal';
+import { HomeScreen } from './components/HomeScreen';
+import { EasyModeView } from './components/EasyModeView';
+import { MachineViewerView } from './components/MachineViewerView';
 import { ImportOrientView } from './components/ImportOrientView';
 import { StockSetupView } from './components/StockSetupView';
 import { ToolLibraryView } from './components/ToolLibraryView';
@@ -30,10 +33,19 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [checkPiConnection, piUrl]);
 
+  const hideStatusBar =
+    activeWorkspace === 'home' || activeWorkspace === 'viewer';
+
   return (
     <div className="flex flex-col w-screen h-screen bg-zinc-950 text-zinc-100 overflow-hidden">
       <ToolbarTop />
-      {activeWorkspace === 'import' ? (
+      {activeWorkspace === 'home' ? (
+        <HomeScreen />
+      ) : activeWorkspace === 'easy' ? (
+        <EasyModeView />
+      ) : activeWorkspace === 'viewer' ? (
+        <MachineViewerView />
+      ) : activeWorkspace === 'import' ? (
         <ImportOrientView />
       ) : activeWorkspace === 'stock' ? (
         <StockSetupView />
@@ -52,7 +64,7 @@ export default function App() {
           <SidebarRight />
         </main>
       )}
-      <StatusBar />
+      {!hideStatusBar && <StatusBar />}
       <ExportModal />
       <MissingProfileModal />
     </div>
