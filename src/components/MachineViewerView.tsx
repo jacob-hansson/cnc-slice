@@ -177,23 +177,44 @@ export function MachineViewerView() {
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 overflow-hidden"
+        style={
+          isLight
+            ? {
+                background:
+                  'linear-gradient(135deg, #dbeafe 0%, #e7eff8 45%, #dcfce7 100%)',
+              }
+            : undefined
+        }
       >
         <div
-          className="cnc-orb-a absolute -top-24 -left-20 h-[420px] w-[420px] rounded-full blur-[120px]"
+          className={`cnc-orb-a absolute -top-24 -left-16 h-[480px] w-[500px] rounded-full ${
+            isLight ? 'blur-[85px] mix-blend-multiply' : 'blur-[120px]'
+          }`}
           style={{
             background: isLight
-              ? 'radial-gradient(circle, rgba(16,185,129,0.16) 0%, transparent 70%)'
+              ? 'radial-gradient(circle, rgba(52,211,153,0.45) 0%, rgba(16,185,129,0.16) 60%, transparent 100%)'
               : 'radial-gradient(circle, rgba(16,185,129,0.2) 0%, transparent 70%)',
           }}
         />
         <div
-          className="cnc-orb-b absolute -bottom-24 right-0 h-[460px] w-[460px] rounded-full blur-[120px]"
+          className={`cnc-orb-b absolute -bottom-24 right-0 h-[500px] w-[540px] rounded-full ${
+            isLight ? 'blur-[85px] mix-blend-multiply' : 'blur-[120px]'
+          }`}
           style={{
             background: isLight
-              ? 'radial-gradient(circle, rgba(14,165,233,0.15) 0%, transparent 70%)'
+              ? 'radial-gradient(circle, rgba(56,189,248,0.48) 0%, rgba(129,140,248,0.20) 60%, transparent 100%)'
               : 'radial-gradient(circle, rgba(14,165,233,0.22) 0%, transparent 70%)',
           }}
         />
+        {isLight && (
+          <div
+            className="cnc-orb-c absolute top-1/3 left-1/3 h-[380px] w-[460px] rounded-full blur-[90px] mix-blend-multiply"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(251,191,36,0.34) 0%, transparent 70%)',
+            }}
+          />
+        )}
       </div>
 
       {/* Top Clean Viewer Header */}

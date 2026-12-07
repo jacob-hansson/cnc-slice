@@ -19,10 +19,10 @@ body,
 /* Crisp Fusion 360 / Bambu Studio Daylight Light Mode via Tailwind v4 theme variables */
 html[data-theme="light"] {
   color-scheme: light;
-  --color-zinc-950: #f1f5f9;
-  --color-zinc-900: #ffffff;
-  --color-zinc-800: #dbe2eb;
-  --color-zinc-700: #cbd5e1;
+  --color-zinc-950: #e7eef6;
+  --color-zinc-900: #f8fafc;
+  --color-zinc-800: #cbd5e1;
+  --color-zinc-700: #b8c6d8;
   --color-zinc-600: #94a3b8;
   --color-zinc-500: #64748b;
   --color-zinc-400: #475569;

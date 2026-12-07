@@ -85,39 +85,66 @@ export function HomeScreen() {
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 overflow-hidden"
+        style={
+          isLight
+            ? {
+                background:
+                  'linear-gradient(135deg, #dbeafe 0%, #e6eef7 38%, #dcfce7 72%, #fef3c7 100%)',
+              }
+            : undefined
+        }
       >
+        {/* Flowing Sky / Cyan Ribbon */}
         <div
-          className="cnc-orb-a absolute -top-28 -left-24 h-[460px] w-[460px] rounded-full blur-[110px]"
+          className={`cnc-orb-a absolute -top-24 -left-16 h-[520px] w-[560px] rounded-full ${
+            isLight ? 'blur-[80px] mix-blend-multiply' : 'blur-[110px]'
+          }`}
           style={{
             background: isLight
-              ? 'radial-gradient(circle, rgba(14,165,233,0.22) 0%, rgba(56,189,248,0.06) 65%, transparent 100%)'
+              ? 'radial-gradient(circle, rgba(56,189,248,0.52) 0%, rgba(14,165,233,0.22) 55%, transparent 100%)'
               : 'radial-gradient(circle, rgba(14,165,233,0.28) 0%, rgba(56,189,248,0.06) 65%, transparent 100%)',
           }}
         />
+        {/* Flowing Emerald / Teal Ribbon */}
         <div
-          className="cnc-orb-b absolute top-1/4 -right-24 h-[520px] w-[520px] rounded-full blur-[120px]"
+          className={`cnc-orb-b absolute top-1/5 -right-16 h-[560px] w-[580px] rounded-full ${
+            isLight ? 'blur-[85px] mix-blend-multiply' : 'blur-[120px]'
+          }`}
           style={{
             background: isLight
-              ? 'radial-gradient(circle, rgba(16,185,129,0.18) 0%, rgba(52,211,153,0.05) 65%, transparent 100%)'
+              ? 'radial-gradient(circle, rgba(52,211,153,0.48) 0%, rgba(16,185,129,0.20) 55%, transparent 100%)'
               : 'radial-gradient(circle, rgba(16,185,129,0.24) 0%, rgba(16,185,129,0.05) 65%, transparent 100%)',
           }}
         />
+        {/* Flowing Warm Amber & Indigo Accent Ribbon */}
         <div
-          className="cnc-orb-c absolute -bottom-32 left-1/3 h-[440px] w-[520px] rounded-full blur-[115px]"
+          className={`cnc-orb-c absolute -bottom-28 left-1/4 h-[480px] w-[620px] rounded-full ${
+            isLight ? 'blur-[85px] mix-blend-multiply' : 'blur-[115px]'
+          }`}
           style={{
             background: isLight
-              ? 'radial-gradient(circle, rgba(245,158,11,0.16) 0%, rgba(168,85,247,0.08) 65%, transparent 100%)'
+              ? 'radial-gradient(circle, rgba(251,191,36,0.46) 0%, rgba(167,139,250,0.28) 55%, transparent 100%)'
               : 'radial-gradient(circle, rgba(245,158,11,0.16) 0%, rgba(139,92,246,0.12) 65%, transparent 100%)',
           }}
         />
-        {/* Ultra-faint CAD precision dot texture */}
+        {/* Extra Soft Violet / Blue Center Depth Blob in Light Mode */}
+        {isLight && (
+          <div
+            className="cnc-orb-b absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-[420px] w-[680px] rounded-full blur-[95px] mix-blend-multiply"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(129,140,248,0.28) 0%, rgba(56,189,248,0.12) 60%, transparent 100%)',
+            }}
+          />
+        )}
+        {/* Subtle CAD precision dot texture */}
         <div
-          className="absolute inset-0 opacity-[0.06]"
+          className={`absolute inset-0 ${isLight ? 'opacity-[0.11]' : 'opacity-[0.06]'}`}
           style={{
             backgroundImage: isLight
-              ? 'radial-gradient(#0f172a 1px, transparent 1px)'
+              ? 'radial-gradient(#334155 1px, transparent 1px)'
               : 'radial-gradient(#e2e8f0 1px, transparent 1px)',
-            backgroundSize: '28px 28px',
+            backgroundSize: '26px 26px',
           }}
         />
       </div>
