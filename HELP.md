@@ -6,21 +6,27 @@ Welcome to **CNC Slice**, a fast 2.5D CNC plate slicer, manual CAM tool, and Ras
 
 ## 1. Launching the App
 
-### One-Click Launcher (Recommended)
-- **macOS App Icon:** Double-click **`CNC Slice.app`** inside the project folder (or drag it straight into your **Dock** or **Applications** folder!). It starts the local server silently in the background and opens CNC Slice in your browser automatically.
-  - To stop the background server later, double-click **`Stop CNC Slice.command`**.
-  - To regenerate **`CNC Slice.app`** on another Mac, run `npm run make-app`.
-- **macOS Script:** Double-click **`Start CNC Slice.command`**.
-- **Windows:** Double-click **`Start CNC Slice.bat`**.
+### Standalone Desktop App (Recommended — Own Window, No Browser!)
+- **macOS Desktop App:** Double-click **`CNC Slice.app`** inside the project folder (or drag it straight into your **Dock** or **`/Applications`**!). It opens in its own standalone native desktop window (like Bambu Studio or Spotify) with no browser tabs or terminal needed — closing the app cleanly exits everything.
+  - Rebuild `CNC Slice.app` after pulling updates: `npm run build:mac`
+  - Package for Windows (`.exe`): `npm run build:win`
+  - Run desktop window directly in dev mode with live hot reload: `npm run desktop:dev`
 
-### Or Manually From Terminal
+### Or Run in Your Web Browser
+- **macOS Script:** Double-click **`Start CNC Slice.command`** (stop later with **`Stop CNC Slice.command`**).
+- **Windows:** Double-click **`Start CNC Slice.bat`**.
+- **Manually from terminal:**
 ```bash
 cd ~/Documents/Prog/CNC_slice
 npm install        # Only needed the first time (or after pulling updates)
 npm run dev
 ```
+Then open **`http://localhost:5173`** in Chrome, Safari, Firefox, or Edge.
 
-Open the local URL printed by Vite (usually **`http://localhost:5173`**) in Chrome, Safari, Firefox, or Edge.
+### 3D Viewport Navigation (Fusion 360 Mac Trackpad Style)
+- **Pan:** Two-finger slide on trackpad *(or Right-click / Middle-click drag)*
+- **Orbit:** **`Shift` + Two-finger slide** *(or Left-click drag)*
+- **Zoom:** Two-finger pinch *(or `Cmd` + scroll)*
 
 ---
 

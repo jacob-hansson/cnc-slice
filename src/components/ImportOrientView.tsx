@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
-import { Environment, Line, OrbitControls, Text } from '@react-three/drei';
+import { Environment, Line, Text } from '@react-three/drei';
+import { FusionOrbitControls } from './FusionOrbitControls';
 import {
   AlertCircle,
   ArrowDownToLine,
@@ -252,9 +253,7 @@ function OrientTurntableScene({
         </group>
       )}
 
-      <OrbitControls
-        makeDefault
-        enableDamping
+      <FusionOrbitControls
         dampingFactor={0.08}
         minDistance={30}
         maxDistance={2500}

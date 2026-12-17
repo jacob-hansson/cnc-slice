@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas, useThree } from '@react-three/fiber';
-import { Environment, Line, OrbitControls, Text } from '@react-three/drei';
+import { Environment, Line, Text } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import { FusionOrbitControls } from './FusionOrbitControls';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -72,10 +73,8 @@ function StockInspectCamera({
   }, [seq, view, span, thickness, camera]);
 
   return (
-    <OrbitControls
+    <FusionOrbitControls
       ref={controlsRef}
-      makeDefault
-      enableDamping
       dampingFactor={0.08}
       minDistance={30}
       maxDistance={4000}

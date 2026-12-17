@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas, useThree } from '@react-three/fiber';
-import { Environment, OrbitControls } from '@react-three/drei';
+import { Environment } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import { FusionOrbitControls } from './FusionOrbitControls';
 import { Upload } from 'lucide-react';
 import {
   getEffectiveStockDims,
@@ -82,11 +83,9 @@ function CameraRig() {
   }, [cameraCommand.seq]);
 
   return (
-    <OrbitControls
+    <FusionOrbitControls
       ref={controlsRef}
-      makeDefault
       enabled={!isGizmoDragging}
-      enableDamping
       dampingFactor={0.08}
       maxDistance={5000}
       minDistance={20}
@@ -203,7 +202,7 @@ export function Viewport3D() {
 
       {/* Subtle viewport navigation hint */}
       <div className="pointer-events-none absolute bottom-3 right-3 rounded-md bg-zinc-900/75 border border-zinc-800/80 px-2.5 py-1 text-[11px] text-zinc-400 backdrop-blur-xs">
-        Left-drag: Orbit · Right-drag: Pan · Scroll: Zoom · Drop `.step` / `.stl` anywhere
+        2-Finger: Pan · Shift + 2-Finger: Orbit · Pinch: Zoom · Drop `.step` / `.stl`
       </div>
     </div>
   );

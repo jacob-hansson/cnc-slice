@@ -9,4 +9,7 @@ dist-ssr/
 .cnc-slice.pid
 .cnc-slice.log
 .iconset-build.iconset/
+.desktop-stage/
+build-assets/
+release/
 CNC Slice.app/
