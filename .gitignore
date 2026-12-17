@@ -6,3 +6,7 @@ dist-ssr/
 .DS_Store
 .env
 .env.*
+.cnc-slice.pid
+.cnc-slice.log
+.iconset-build.iconset/
+CNC Slice.app/

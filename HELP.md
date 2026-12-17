@@ -6,8 +6,14 @@ Welcome to **CNC Slice**, a fast 2.5D CNC plate slicer, manual CAM tool, and Ras
 
 ## 1. Launching the App
 
-From your terminal inside the repository folder:
+### One-Click Launcher (Recommended)
+- **macOS App Icon:** Double-click **`CNC Slice.app`** inside the project folder (or drag it straight into your **Dock** or **Applications** folder!). It starts the local server silently in the background and opens CNC Slice in your browser automatically.
+  - To stop the background server later, double-click **`Stop CNC Slice.command`**.
+  - To regenerate **`CNC Slice.app`** on another Mac, run `npm run make-app`.
+- **macOS Script:** Double-click **`Start CNC Slice.command`**.
+- **Windows:** Double-click **`Start CNC Slice.bat`**.
 
+### Or Manually From Terminal
 ```bash
 cd ~/Documents/Prog/CNC_slice
 npm install        # Only needed the first time (or after pulling updates)

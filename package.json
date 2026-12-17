@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "make-app": "bash scripts/build-mac-app.sh"
   },
   "dependencies": {
     "@react-three/drei": "^10.0.4",
